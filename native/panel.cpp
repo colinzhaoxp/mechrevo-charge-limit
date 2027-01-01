@@ -16,6 +16,8 @@
 #include <winrt/Microsoft.UI.Xaml.Markup.h>
 #include <winrt/Microsoft.UI.Xaml.XamlTypeInfo.h>
 #include <algorithm>
+#include <cmath>
+#include <limits>
 #include <vector>
 
 namespace {
@@ -28,6 +30,7 @@ using namespace Xaml::Controls::Primitives;
 
 constexpr wchar_t RunKey[] = LR"(Software\Microsoft\Windows\CurrentVersion\Run)";
 constexpr wchar_t RunName[] = L"Mechrevo.ChargeLimit";
+enum class Notice { Info, Warning, Success, Saving };
 
 const wchar_t* saveStartup(bool enabled, const std::wstring& registered) {
     if (!enabled) {
@@ -83,6 +86,13 @@ struct ChargePanel : ApplicationT<ChargePanel, Markup::IXamlMetadataProvider> {
         return root.FindName(name).as<T>();
     }
 
+    void startupError(const wchar_t* error) {
+        auto hint = control<TextBlock>(L"StartupHint");
+        hint.Text(error);
+        hint.Visibility(Visibility::Visible);
+        if (hwnd) fitWindow();
+    }
+
     void loadStartup() {
         auto startup = control<CheckBox>(L"StartAtLogin");
         wchar_t command[MAX_PATH + 1]{};
@@ -94,7 +104,7 @@ struct ChargePanel : ApplicationT<ChargePanel, Markup::IXamlMetadataProvider> {
             startup.IsChecked(!registeredStartup.empty());
         } else if (status != ERROR_FILE_NOT_FOUND) {
             startup.IsEnabled(false);
-            control<TextBlock>(L"StartupHint").Text(L"无法读取 Windows 启动项");
+            startupError(L"无法读取 Windows 启动项");
         }
     }
 
@@ -103,7 +113,7 @@ struct ChargePanel : ApplicationT<ChargePanel, Markup::IXamlMetadataProvider> {
         const auto startup = control<CheckBox>(L"StartAtLogin");
         if (startup.IsEnabled()) {
             if (auto error = saveStartup(startup.IsChecked().Value(), registeredStartup)) {
-                control<TextBlock>(L"StartupHint").Text(error);
+                startupError(error);
                 return;
             }
         }
@@ -115,10 +125,18 @@ struct ChargePanel : ApplicationT<ChargePanel, Markup::IXamlMetadataProvider> {
         control<TextBlock>(L"Level").Text(battery.percent);
         control<TextBlock>(L"Power").Text(battery.status);
         control<TextBlock>(L"CurrentLimit").Text(limitText(current));
-        const int level = std::max(0, battery.level);
-        control<ProgressBar>(L"Meter").Value(level);
-        const auto glyph = static_cast<wchar_t>(level == 100 ? 0xE83F : 0xE850 + level / 10);
-        control<FontIcon>(L"BatteryIcon").Glyph(std::wstring(1, glyph));
+        control<ProgressRing>(L"Meter").Value(std::max(0, battery.level));
+    }
+
+    void showMessage(const hstring& text, Notice type = Notice::Info) {
+        const auto visible = [type](Notice icon) {
+            return type == icon ? Visibility::Visible : Visibility::Collapsed;
+        };
+        control<FontIcon>(L"Info").Visibility(visible(Notice::Info));
+        control<FontIcon>(L"Warning").Visibility(visible(Notice::Warning));
+        control<FontIcon>(L"Success").Visibility(visible(Notice::Success));
+        control<ProgressRing>(L"Saving").IsActive(type == Notice::Saving);
+        control<TextBlock>(L"Message").Text(text);
     }
 
     void select(int percent) {
@@ -128,18 +146,22 @@ struct ChargePanel : ApplicationT<ChargePanel, Markup::IXamlMetadataProvider> {
             buttons[i].IsEnabled(available);
             buttons[i].IsChecked(charge::choices[i] == selection);
         }
-        const bool changed = selection > 0 && selection != current.selected();
-        control<Button>(L"Apply").IsEnabled(available && changed);
+        const bool changed = current.limit >= 0 && selection > 0 && selection != current.selected();
+        auto applyButton = control<Button>(L"Apply");
+        auto done = control<Button>(L"Done");
+        applyButton.Visibility(changed ? Visibility::Visible : Visibility::Collapsed);
+        applyButton.IsEnabled(changed && !writing);
+        if (changed) done.ClearValue(FrameworkElement::StyleProperty());
+        else done.Style(applyButton.Style());
+        done.IsEnabled(!writing);
         control<Button>(L"Refresh").IsEnabled(!writing);
         control<Button>(L"ClosePanel").IsEnabled(!writing);
-        control<Button>(L"Done").IsEnabled(!writing);
 
-        auto message = control<TextBlock>(L"Message");
-        if (writing) message.Text(L"正在设置，约需 10 秒…");
-        else if (!available) message.Text(L"无法读取 EC，请检查驱动后刷新");
-        else if (!changed) message.Text(L"选择 100% 可取消限充");
-        else if (selection == 100) message.Text(L"点「应用上限」取消限充");
-        else message.Text(L"点「应用上限」设为 " + std::to_wstring(selection) + L"%");
+        if (writing) showMessage(L"正在设置充电上限，约需 10 秒…", Notice::Saving);
+        else if (!available) showMessage(L"无法读取 EC，请检查驱动后刷新", Notice::Warning);
+        else if (!changed) showMessage(L"选择 100% 可取消限充");
+        else if (selection == 100) showMessage(L"点击「应用上限」取消限充");
+        else showMessage(L"点击「应用上限」设为 " + to_hstring(selection) + L"%");
     }
 
     void refresh(int requested = 0) {
@@ -163,10 +185,9 @@ struct ChargePanel : ApplicationT<ChargePanel, Markup::IXamlMetadataProvider> {
         queue.TryEnqueue([this, lifetime, error, target] {
             writing = false;
             refresh();
-            auto message = control<TextBlock>(L"Message");
-            if (error) message.Text(error);
-            else if (current.selected() != target) message.Text(L"请刷新确认当前上限");
-            else message.Text(target == 100 ? L"已取消限充" : L"充电上限已生效");
+            if (error) showMessage(error, Notice::Warning);
+            else if (current.selected() != target) showMessage(L"请刷新确认当前上限", Notice::Warning);
+            else showMessage(target == 100 ? L"已取消限充" : L"充电上限已生效", Notice::Success);
         });
     }
 
@@ -191,6 +212,22 @@ struct ChargePanel : ApplicationT<ChargePanel, Markup::IXamlMetadataProvider> {
         return DefSubclassProc(hwnd, msg, wp, lp);
     }
 
+    void fitWindow() {
+        constexpr int width = 412;
+        root.Measure({width, std::numeric_limits<float>::infinity()});
+        const auto dpi = GetDpiForWindow(hwnd);
+        const int height = static_cast<int>(std::ceil(root.DesiredSize().Height * dpi / 96.0));
+        auto appWindow = window.AppWindow();
+        appWindow.ResizeClient({MulDiv(width, dpi, 96), height});
+
+        MONITORINFO monitor{};
+        monitor.cbSize = sizeof(monitor);
+        GetMonitorInfoW(MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST), &monitor);
+        const auto size = appWindow.Size();
+        const int gap = MulDiv(12, dpi, 96);
+        appWindow.Move({monitor.rcWork.right - size.Width - gap, monitor.rcWork.bottom - size.Height - gap});
+    }
+
     void placeWindow() {
         check_hresult(window.as<IWindowNative>()->get_WindowHandle(&hwnd));
         auto appWindow = window.AppWindow();
@@ -206,13 +243,8 @@ struct ChargePanel : ApplicationT<ChargePanel, Markup::IXamlMetadataProvider> {
         MONITORINFO monitor{};
         monitor.cbSize = sizeof(monitor);
         GetMonitorInfoW(MonitorFromPoint(cursor, MONITOR_DEFAULTTONEAREST), &monitor);
-        const RECT work = monitor.rcWork;
-        appWindow.Move({work.left, work.top});
-        const auto dpi = GetDpiForWindow(hwnd);
-        appWindow.Resize({MulDiv(402, dpi, 96), MulDiv(352, dpi, 96)});
-        const auto size = appWindow.Size();
-        const int gap = MulDiv(12, dpi, 96);
-        appWindow.Move({work.right - size.Width - gap, work.bottom - size.Height - gap});
+        appWindow.Move({monitor.rcWork.left, monitor.rcWork.top});
+        fitWindow();
         check_bool(SetWindowSubclass(hwnd, messages, 1, reinterpret_cast<DWORD_PTR>(this)));
     }
 
@@ -227,7 +259,8 @@ struct ChargePanel : ApplicationT<ChargePanel, Markup::IXamlMetadataProvider> {
             const int percent = charge::choices[i];
             auto& button = buttons.emplace_back();
             button.Content(box_value(to_hstring(percent) + L"%"));
-            button.Padding({0, 6, 0, 6});
+            button.Padding({0, 8, 0, 8});
+            button.CornerRadius({6, 6, 6, 6});
             button.HorizontalAlignment(HorizontalAlignment::Stretch);
             button.Click([this, percent](auto&&, auto&&) { select(percent); });
             Grid::SetColumn(button, static_cast<int>(i));
@@ -241,9 +274,9 @@ struct ChargePanel : ApplicationT<ChargePanel, Markup::IXamlMetadataProvider> {
             if (!writing && args.Key() == Windows::System::VirtualKey::Escape) window.Close();
         });
         window.Content(root);
-        placeWindow();
         loadStartup();
         refresh();
+        placeWindow();
         window.Activate();
         PostMessageW(tray, PanelReady, reinterpret_cast<WPARAM>(hwnd), 0);
     }

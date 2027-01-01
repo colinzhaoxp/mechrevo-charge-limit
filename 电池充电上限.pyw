@@ -16,8 +16,11 @@
 import ctypes
 import struct
 import sys
+import threading
 import time
 import tkinter as tk
+from math import atan2, cos, hypot, sin, tau
+from pathlib import Path
 
 # ---------- EC 访问 ----------
 IOCTL_EC_READ = 0x9C40A488
@@ -45,8 +48,8 @@ kernel32.CloseHandle.restype = ctypes.c_bool
 
 
 class SYSTEM_POWER_STATUS(ctypes.Structure):
-    _fields_ = [("ACLineStatus", ctypes.c_byte), ("BatteryFlag", ctypes.c_byte),
-                ("BatteryLifePercent", ctypes.c_byte), ("SystemStatusFlag", ctypes.c_byte),
+    _fields_ = [("ACLineStatus", ctypes.c_ubyte), ("BatteryFlag", ctypes.c_ubyte),
+                ("BatteryLifePercent", ctypes.c_ubyte), ("SystemStatusFlag", ctypes.c_ubyte),
                 ("BatteryLifeTime", ctypes.c_ulong), ("BatteryFullLifeTime", ctypes.c_ulong)]
 
 
@@ -82,9 +85,13 @@ def read_state():
           "limit": None, "gate": None, "romid": None, "platform": None}
     sps = SYSTEM_POWER_STATUS()
     if kernel32.GetSystemPowerStatus(ctypes.byref(sps)):
-        st["pct"] = sps.BatteryLifePercent if sps.BatteryLifePercent != 255 else None
-        st["ac"] = sps.ACLineStatus == 1
-        st["charging"] = bool(sps.BatteryFlag & 8) and sps.BatteryFlag != 255
+        # Windows 用 255 表示未知，不能把它当成充电标志或电量。
+        if sps.BatteryLifePercent <= 100:
+            st["pct"] = sps.BatteryLifePercent
+        if sps.ACLineStatus in (0, 1):
+            st["ac"] = sps.ACLineStatus == 1
+        if sps.BatteryFlag != 255:
+            st["charging"] = bool(sps.BatteryFlag & 8)
     h = _open_driver()
     if h is None:
         st["error"] = "无法打开 EC 通道(未找到 UWACPIDriver 设备)"
@@ -168,161 +175,215 @@ def clear_limit():
 
 # ---------- 界面 ----------
 BG = "#f5f6f8"
-FG = "#333333"
-MUTED = "#777777"
-OK = "#1a7f37"
-WARN = "#b45309"
-BAD = "#b91c1c"
 CARD = "#ffffff"
-BORDER = "#dcdde1"
-ACCENT = "#2f6feb"
+BORDER = "#dfe3e9"
+FG = "#192232"
+MUTED = "#586579"
+ACCENT = "#0967ce"
+OK = "#117047"
+BAD = "#b42318"
 FONT = "Microsoft YaHei UI"
 
 
 class App(tk.Tk):
     def __init__(self):
         super().__init__()
+        self.withdraw()
         self.title("电池充电上限")
+        try:
+            self.iconbitmap(str(Path(__file__).with_name("assets") / "battery_limit.ico"))
+        except tk.TclError:  # 也支持单独运行脚本。
+            pass
         self.configure(bg=BG)
         self.resizable(False, False)
-        w = min(860, int(self.winfo_screenwidth() * 0.9))
-        h = 540
-        x = (self.winfo_screenwidth() - w) // 2
-        y = (self.winfo_screenheight() - h) // 3
-        self.geometry(f"{w}x{h}+{x}+{y}")
+        self._scale = self.winfo_pixels("1i") / 96
         self._busy = False
-        self._flash = ""
+        self.protocol("WM_DELETE_WINDOW", self._close)
         self._build()
-        self.after(120, self.refresh)
+        self.update_idletasks()
+        x = (self.winfo_screenwidth() - self.winfo_reqwidth()) // 2
+        y = (self.winfo_screenheight() - self.winfo_reqheight()) // 3
+        self.geometry(f"+{max(0, x)}+{max(0, y)}")
+        self.deiconify()
+        self.after_idle(self.refresh)
+
+    def _px(self, size):
+        return round(size * self._scale)
+
+    def _button(self, parent, col, text, command, padding=0):
+        border = tk.Frame(parent, bg=BORDER)
+        border.grid(row=0, column=col, sticky="ew")
+        button = tk.Button(border, text=text, command=command, state="disabled",
+                           font=(FONT, 10), fg=FG, bg=CARD, relief="flat", bd=0,
+                           padx=self._px(padding), pady=self._px(6), cursor="hand2",
+                           disabledforeground="#8c96a6", activebackground="#e6eef9")
+        button.pack(fill="x", padx=1, pady=1)
+        button.bind("<FocusIn>", lambda event: border.config(bg=ACCENT))
+        button.bind("<FocusOut>", lambda event: border.config(bg=BORDER))
+        button.bind("<Return>", lambda event: button.invoke())
+        return button
 
     def _build(self):
-        wrap = tk.Frame(self, bg=BG, padx=28, pady=16)
-        wrap.pack(fill="both", expand=True)
-
-        top = tk.Frame(wrap, bg=CARD, highlightbackground=BORDER,
-                       highlightthickness=1, padx=20, pady=14)
+        px = self._px
+        self.columnconfigure(0, minsize=px(440))
+        body = tk.Frame(self, bg=BG)
+        body.grid(sticky="ew", padx=px(20), pady=px(20))
+        top = tk.Frame(body, bg=CARD, padx=px(20), pady=px(16),
+                       highlightbackground=BORDER, highlightthickness=1)
         top.pack(fill="x")
-        for c in (0, 2):
-            top.grid_columnconfigure(c, minsize=95)
-        for c in (1, 3):
-            top.grid_columnconfigure(c, weight=1)
-        self.vals = {}
-        for r, (l1, k1, l2, k2) in enumerate([
-                ("当前电量", "pct", "充电状态", "charge"),
-                ("设定上限", "limit", "限充门控", "gate")]):
-            tk.Label(top, text=l1, bg=CARD, fg=MUTED, font=(FONT, 10)).grid(
-                row=r, column=0, sticky="w", pady=4, padx=(0, 8))
-            v1 = tk.Label(top, text="—", bg=CARD, fg=FG, font=(FONT, 13, "bold"))
-            v1.grid(row=r, column=1, sticky="w", pady=4)
-            tk.Label(top, text=l2, bg=CARD, fg=MUTED, font=(FONT, 10)).grid(
-                row=r, column=2, sticky="w", pady=4, padx=(28, 8))
-            v2 = tk.Label(top, text="—", bg=CARD, fg=FG, font=(FONT, 13, "bold"))
-            v2.grid(row=r, column=3, sticky="w", pady=4)
-            self.vals[k1], self.vals[k2] = v1, v2
+        self.meter = tk.Label(top, bg=CARD, fg=FG, font=("Segoe UI", 16, "bold"),
+                              compound="center", padx=0, pady=0, bd=0)
+        self._draw_level(None)
+        self.meter.pack(side="left", padx=(0, px(24)))
+        status = tk.Frame(top, bg=CARD)
+        status.pack(side="left")
+        self.power = tk.Label(status, bg=CARD, fg=FG, font=(FONT, 13, "bold"))
+        self.power.pack(anchor="w")
+        self.limit = tk.Label(status, bg=CARD, fg=MUTED, font=(FONT, 10))
+        self.limit.pack(anchor="w", pady=(px(4), 0))
 
-        tk.Label(wrap, text="选择充电上限", bg=BG, fg=MUTED,
-                 font=(FONT, 10)).pack(anchor="w", pady=(16, 7))
-        row = tk.Frame(wrap, bg=BG)
+        tk.Label(body, text="充电上限", bg=BG, fg=FG, font=(FONT, 10, "bold")).pack(
+            anchor="w", pady=(px(18), px(8)))
+        row = tk.Frame(body, bg=BG)
         row.pack(fill="x")
         self.btns = {}
-        for pct in LIMIT_CHOICES:
-            b = tk.Button(row, text=f"{pct}%", width=7, font=(FONT, 10, "bold"),
-                          relief="flat", bd=0, cursor="hand2",
-                          command=lambda p=pct: self.on_apply(p))
-            b.pack(side="left", padx=(0, 8), ipady=5)
-            self.btns[pct] = b
-        tk.Label(wrap, text="100% = 不限制充电(等同于取消)",
-                 bg=BG, fg=MUTED, font=(FONT, 9)).pack(anchor="w", pady=(5, 0))
+        for i, pct in enumerate(LIMIT_CHOICES):
+            col = 2 * i
+            row.columnconfigure(col, weight=1, uniform="limit")
+            if col:
+                row.columnconfigure(col - 1, minsize=px(6))
+            self.btns[pct] = self._button(row, col, f"{pct}%", lambda p=pct: self.on_apply(p))
+        self.message = tk.Label(body, bg=BG, fg=MUTED, anchor="w", justify="left",
+                                font=(FONT, 9), wraplength=px(396))
+        self.message.pack(fill="x", pady=(px(8), 0))
 
-        mid = tk.Frame(wrap, bg=BG, pady=14)
-        mid.pack(fill="x")
-        self.verdict = tk.Label(mid, text="", bg=BG, fg=FG, font=(FONT, 15, "bold"),
-                                anchor="w", justify="left")
-        self.verdict.pack(fill="x")
-        self.detail = tk.Label(mid, text="", bg=BG, fg=MUTED, font=(FONT, 10),
-                               anchor="w", justify="left", wraplength=780)
-        self.detail.pack(fill="x", pady=(5, 0))
+        tk.Frame(self, height=1, bg=BORDER).grid(sticky="ew")
+        footer = tk.Frame(self, bg=BG)
+        footer.grid(sticky="ew", padx=px(20), pady=px(14))
+        footer.columnconfigure(0, weight=1)
+        footer.columnconfigure(2, minsize=px(8))
+        self.reload = self._button(footer, 1, "刷新", self.refresh, 20)
+        self.cancel = self._button(footer, 3, "取消限充", self.on_cancel, 18)
 
-        bottom = tk.Frame(wrap, bg=BG)
-        bottom.pack(side="bottom", fill="x")
-        tk.Button(bottom, text="取消限充(恢复充满)", width=20, font=(FONT, 10),
-                  relief="flat", bd=0, cursor="hand2", bg="#e8e8ea", fg=FG,
-                  activebackground="#d8d8da", command=self.on_cancel).pack(side="left", ipady=4)
-        tk.Button(bottom, text="刷新", width=10, font=(FONT, 10), relief="flat", bd=0,
-                  cursor="hand2", bg="#e8e8ea", fg=FG, activebackground="#d8d8da",
-                  command=self.refresh).pack(side="right", ipady=4)
+    def _draw_level(self, pct):
+        # Windows 上 Tk 的弧线没有抗锯齿。按像素到圆环的距离混合边缘颜色。
+        size = self._px(84)
+        stroke = self._px(6)
+        radius = size / 2 - stroke
+        edge = stroke / 2 + 0.5
+        sweep = tau * (pct or 0) / 100
+        tip_x, tip_y = radius * sin(sweep), -radius * cos(sweep)
+        accent = bytes.fromhex(ACCENT[1:])
+        track = bytes.fromhex("e4ecf6")
+        white = bytes.fromhex(CARD[1:])
 
-    # ---- 动作 ----
+        def blend(background, foreground, distance):
+            opacity = max(0, min(1, edge - distance))
+            return bytes(round(a + opacity * (b - a)) for a, b in zip(background, foreground))
+
+        def pixel(x, y):
+            distance = abs(hypot(x, y) - radius)
+            if distance >= edge:
+                return white
+            if pct and atan2(x, -y) % tau <= sweep:
+                return blend(white, accent, distance)
+            base = blend(white, track, distance)
+            if not pct:
+                return base
+            # 圆弧两端使用同半径的圆帽。
+            cap = min(hypot(x, y + radius), hypot(x - tip_x, y - tip_y))
+            return blend(base, accent, cap)
+
+        axis = [i - (size - 1) / 2 for i in range(size)]
+        data = f"P6 {size} {size} 255\n".encode() + b"".join(pixel(x, y) for y in axis for x in axis)
+        self._ring = tk.PhotoImage(data=data, format="ppm")
+        self.meter.config(image=self._ring, text="—" if pct is None else f"{pct}%")
+
+    def _close(self):
+        if not self._busy:
+            self.destroy()
+
     def _run(self, fn, *args):
         if self._busy:
             return
         self._busy = True
-        try:
-            self.verdict.config(text="正在写入固件,请稍候…", fg=MUTED)
-            self.detail.config(text="")
-            self.update_idletasks()
-            ok, msg = fn(*args)
-            self._flash = msg
-        finally:
-            self._busy = False
-            self.refresh()
+        for button in (*self.btns.values(), self.cancel, self.reload):
+            button.config(state="disabled")
+        self.message.config(text="正在写入固件，约需 10 秒…", fg=ACCENT)
+
+        # 等待固件响应时保持窗口可用，写入结束前禁止关闭和重复操作。
+        def write():
+            try:
+                result = fn(*args)
+            except Exception as exc:
+                result = False, f"设置失败：{exc}"
+            self.after(0, self._finish, *result)
+
+        threading.Thread(target=write).start()
+
+    def _finish(self, ok, message):
+        self._busy = False
+        read_error = self.refresh()
+        if not ok or not read_error:
+            self.message.config(text=message, fg=OK if ok else BAD)
 
     def on_apply(self, limit):
-        self._run(lambda: clear_limit() if limit >= 100 else apply_limit(limit))
+        if limit >= 100:
+            self.on_cancel()
+        else:
+            self._run(apply_limit, limit)
 
     def on_cancel(self):
         self._run(clear_limit)
 
     def refresh(self):
-        st = read_state()
-        if st["error"]:
-            self.verdict.config(text="⚠️ 读取失败", fg=BAD)
-            self.detail.config(text=st["error"])
+        if self._busy:
             return
-
-        active = st["gate"] == 1 and 0 < st["limit"] <= 100
-        cur = st["limit"] if active else None
-
-        for pct, b in self.btns.items():
-            on = (cur == pct) if pct < 100 else (cur is None)
-            b.config(bg=ACCENT if on else "#e8e8ea",
-                     fg="white" if on else FG,
-                     activebackground=ACCENT if on else "#d8d8da",
-                     activeforeground="white" if on else FG)
-
+        st = read_state()
         pct = st["pct"]
-        self.vals["pct"].config(text=f"{pct}%" if pct is not None else "—")
-        if active:
-            self.vals["limit"].config(text=f"{st['limit']}%")
-            self.vals["gate"].config(text="已开启", fg=OK)
-        else:
-            self.vals["limit"].config(text="未限制")
-            self.vals["gate"].config(text="未开启", fg=WARN)
-
-        if not st["ac"]:
-            charge_txt = "使用电池中"
-        elif active and pct is not None and pct >= st["limit"]:
-            charge_txt = "已停止(到上限)"
+        self._draw_level(pct)
+        limit = st["limit"]
+        active = not st["error"] and st["gate"] == 1 and 0 < limit <= 100
+        if st["ac"] is None:
+            power = "电源状态未知"
+        elif not st["ac"]:
+            power = "正在使用电池"
+        elif st["charging"] is None:
+            power = "已接通电源"
         elif st["charging"]:
-            charge_txt = "充电中"
+            power = "正在充电"
+        elif pct == 100:
+            power = "已充满"
+        elif active and pct is not None and pct >= limit:
+            power = "已达上限，停止充电"
         else:
-            charge_txt = "未充电"
-        self.vals["charge"].config(text=charge_txt, fg=FG)
+            power = "已接通电源，未充电"
+        self.power.config(text=power)
 
-        flash, self._flash = self._flash, ""
-        if not active:
-            self.verdict.config(text="⚠️ 当前未限制充电", fg=WARN)
-            self.detail.config(text=flash or "电池会一直充到 100%。点上方的百分比即可启用限充。")
-        elif pct is not None and pct >= st["limit"]:
-            self.verdict.config(
-                text=f"✅ 限充已生效 — 电池充到 {st['limit']}% 就会停", fg=OK)
-            self.detail.config(
-                text=flash or f"当前 {pct}% 已到上限,插着电源也不会继续充。该设置已写入固件,重启、关机后依然有效。")
+        selected = None
+        if st["error"]:
+            status = "无法读取充电上限"
+        elif active:
+            selected = limit if limit < 100 else None
+            status = f"当前上限 {limit}%"
+        elif limit == 0:
+            selected = 100
+            status = "未限制充电"
         else:
-            self.verdict.config(
-                text=f"✅ 限充已生效 — 电池充到 {st['limit']}% 就会停", fg=OK)
-            self.detail.config(
-                text=flash or f"当前 {pct}% 低于上限,正在充电;到 {st['limit']}% 自动停。")
+            status = "限充未生效"
+        self.limit.config(text=status)
+        state = "disabled" if st["error"] else "normal"
+        for choice, button in self.btns.items():
+            on = choice == selected
+            button.config(state=state, bg=ACCENT if on else CARD, fg=CARD if on else FG,
+                          disabledforeground=CARD if on else "#8c96a6",
+                          activebackground="#0754ab" if on else "#e6eef9",
+                          activeforeground=CARD if on else FG)
+        self.cancel.config(state=state)
+        self.reload.config(state="normal")
+        self.message.config(text=st["error"] or "点击档位即可设置，选择 100% 可取消限充。",
+                            fg=BAD if st["error"] else MUTED)
+        return st["error"]
 
 
 if __name__ == "__main__":
@@ -331,4 +392,5 @@ if __name__ == "__main__":
         print({k: s[k] for k in ("pct", "limit", "gate", "romid", "platform",
                                  "ac", "charging", "error")})
         sys.exit(0)
+    ctypes.windll.user32.SetProcessDPIAware()
     App().mainloop()

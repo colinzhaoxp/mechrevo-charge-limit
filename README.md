@@ -1,232 +1,155 @@
-# 机械革命 / 同方笔记本 电池充电上限（Windows）
+<p align="center">
+  <img src="assets/icon_source_800.png" width="64" height="64" alt="">
+</p>
 
-本项目 fork 自 [Leo-stro/mechrevo-charge-limit](https://github.com/Leo-stro/mechrevo-charge-limit)。本版本在原项目的 EC 限充方案和 Python 工具基础上，新增了 [Win32 系统托盘程序和 WinUI 3 设置面板](native/)。
+<h1 align="center">机械革命 / 同方笔记本充电上限</h1>
 
-> 机械革命控制台里的「电池保护模式」设了不生效？想在 Windows 上让电池**插电只充到 50%/60%**？
-> 这个项目用**纯软件**设置充电上限，免管理员权限。上限由固件维持，**重启、关机、拔电源都不丢**。Windows 托盘版可选开机自启动。
+<p align="center">在 Windows 上可选 50% 至 90% 五档充电上限，选择 100% 可恢复充满。</p>
 
-适用机型：**采用 Uniwill（同方 / TongFang）EC 固件的笔记本** —— 机械革命（Mechrevo）、XMG、TUXEDO、Eluktronics，以及神舟 / 火影等部分同方模具机型。
+<p align="center">
+  <a href="https://github.com/colinzhaoxp/mechrevo-charge-limit/releases"><strong>下载 Windows x64 测试版</strong></a> ·
+  <a href="#机型兼容性">机型兼容性</a> ·
+  <a href="#快速开始">快速开始</a> ·
+  <a href="README_EN.md">English</a>
+</p>
 
-实测机型：**机械革命 无界15X（WUJIE15XA，Ryzen 7 8745HS，BIOS N.1.14MRO50）**
+<p align="center">
+  <img src="assets/tray-panel.png" width="368" alt="Windows 托盘面板，当前电量 64%，充电上限 80%">
+</p>
 
-> ⚠️ 机械革命内部平台并不统一：星耀 14、无界 14 Pro 等机型的 EC 体系与本项目不同，先看下文「找不到 EC？先分清你属于哪一类」自查，别直接照抄寄存器表。
+本工具适用于搭载 Uniwill 嵌入式控制器（EC）的部分笔记本。在 **机械革命无界 15X** 上实测，固件会保存上限。退出程序、重启电脑或关机后拔掉电源，限充仍然生效。
 
-![界面截图](assets/screenshot.png)
+本项目基于 [Leo-stro/mechrevo-charge-limit](https://github.com/Leo-stro/mechrevo-charge-limit)，沿用上游的 EC 限充方案和 Python 工具，新增 [Win32 托盘程序与 WinUI 3 设置面板](native/)。
 
----
+## 快速开始
 
-## 问题：官方开关为什么不管用
+同一品牌的不同型号可能使用不同的 EC。首次设置前，请先核对[机型兼容性](#机型兼容性)。型号未列出时，先做[只读自查](#只读自查)。
 
-- 机械革命控制中心的「电池保护模式」只有三档：长效 100% / 均衡 80% / 工作站 60%，**给不了 50%**；
-- 更麻烦的是，**很多机型上设置了完全没效果**，电池照样充到 100%。
+### Windows 托盘版
 
-根因在 EC 固件的充电控制循环里（逆向伪代码，来自 [w568w](https://gist.github.com/w568w/957976b59906e0ce5d6c13ad342e1593)）：
+1. **准备运行环境。** 从机械革命官网下载对应机型的控制中心，安装随附的 `UWACPIDriver.sys` 驱动。托盘版还需要 [Windows App Runtime 1.8（x64）](https://aka.ms/windowsappsdk/1.8/latest/windowsappruntimeinstall-x64.exe)。
+2. **启动程序。** 从 [Releases](https://github.com/colinzhaoxp/mechrevo-charge-limit/releases) 下载 `ChargeLimit-windows-x64.zip`，完整解压后双击 `ChargeLimit.exe`。请将 `Microsoft.WindowsAppRuntime.Bootstrap.dll` 保留在同一目录。
+3. **设置上限。** 选择 50%、60%、70%、80% 或 90%。选中新的档位后，点击底部的 **应用上限**。等待约 10 秒，在电量圆环旁确认当前上限。
 
-```c
-bool state_is(uint8_t v) { return xram[0x07C3] == v || xram[0x0770] == v; }
+| 操作 | 方法 |
+| --- | --- |
+| 查看状态 | 悬停在托盘的蓝色电池图标上查看电量和上限。左键打开面板，右键可预选档位。 |
+| 恢复充满 | 选择 **100%**，点击 **应用上限**。 |
+| 开机自启动 | 勾选或取消勾选 **开机自启动**，点击 **完成** 保存。启用后，登录 Windows 时程序会在托盘运行。 |
+| 收起或退出 | 点击 × 或按 Esc 放弃本次自启动更改。右键托盘图标，选择 **退出** 可结束本次运行。 |
 
-bool limit_enabled = state_is(4) || state_is(5);   // 产品线门控
-if (!limit_enabled) {
-    uint8_t stored = xram[0x087F] & 0x7f;           // 固件存储区
-    if (stored == 0 || stored > 100) { disable_control(); return; }
-}
-enable_control();   // 使用实时上限 xram[0x07B9]
-store_limit();      // 实时上限 → 存储区
-```
+<details>
+<summary>找不到托盘图标或开机自启动未生效</summary>
 
-固件只对 `0x07C3`（平台值）或 `0x0770`（ROM ID 首字节）为 4/5 的产品线开放限充。
-平台值不匹配 + ROM ID 是出厂空槽 `0xFF` 时，**门控永远不成立，`0x07B9` 写了也没人执行**。
+先检查任务栏右侧的「显示隐藏的图标」。自启动项记录的是程序完整路径，移动文件后，请在新位置重新打开程序，确认已勾选「开机自启动」并点击「完成」。如果曾在 Windows 设置中禁用该启动项，请在「应用 → 启动」中重新启用。
 
-## 解决思路：不要钉门控，要触发固件存储
+</details>
 
-常见做法是硬钉 `0x0770 = 0x04` 骗过门控（[losewayy 的项目](https://github.com/losewayy/uniwill-ec-charge-limit)），但这条路：
+<details>
+<summary><strong>Python 版</strong> · 点击档位直接设置</summary>
 
-- 改了「机型身份字节」，有副作用风险
-- 值**易失**，必须常驻 watcher 或开机重放
-
-本项目走另一条路：**让门控条件临时成立几秒，固件就会把实时上限抄进存储区；之后门控由存储值自己维持**。用完即还，零残留：
-
-```
-1. 写 0x07B9 = <上限%>                # 设定实时上限
-2. 写 0x07C3 = 0x04,保持 2.5 秒        # 临时让门控成立,固件趁机 store_limit()
-3. 写回 0x07C3 = 原值（本机 0x07）     # 用完即还
-4. 等 7 秒后读 0x0742 bit2 = 1 → 成功
-```
-
-### 实测持久性
-
-| 场景 | 结果 |
-|---|---|
-| 重启 | ✅ 保持 |
-| 关机 + 拔电源 + 断电 10 分钟 | ✅ 保持 |
-| 之后插电，从 48% 充起 | ✅ 精确停在 50%（`Charging=False` / `ChargeRate=0`） |
-| 需要后台程序吗 | ❌ 完全不需要（实测全程无任何软件运行） |
-| 需要管理员权限吗 | ❌ 不需要 |
-| 动过身份字节吗 | ❌ 没有，`0x0770` 始终是 `0xFF` |
-
-> 注：EC 由电池持续供电，所以只有**电池被放到彻底没电**时才会丢——那种情况下重新点一次按钮即可。
-
-## 使用
-
-### Windows 托盘测试版（x64）
-
-从 [Releases](https://github.com/colinzhaoxp/mechrevo-charge-limit/releases) 下载 **`ChargeLimit-windows-x64.zip`**，完整解压后双击 `ChargeLimit.exe`。请将 `Microsoft.WindowsAppRuntime.Bootstrap.dll` 保留在同一目录。运行需要 [Windows App Runtime 1.8（x64）](https://aka.ms/windowsappsdk/1.8/latest/windowsappruntimeinstall-x64.exe) 和下文的 Uniwill 驱动通道。
-
-向 `main` 推送托盘版源码、图标、许可证或发布工作流的改动后，[GitHub Actions](https://github.com/colinzhaoxp/mechrevo-charge-limit/actions/workflows/windows-release.yml) 会自动编译并发布以 `build-` 开头的预发布版。在 GitHub 上发布 Release 时，工作流会按该标签对应的源码编译，并将 ZIP 附到该版本。
-
-从源码构建时，在配有 Windows 11 SDK 的 Visual Studio 2022 x64 开发者 PowerShell 中运行 `.\native\build.ps1`。脚本从 NuGet 获取构建依赖，输出到 `dist`。
-
-- 悬停在蓝色电池图标上查看电量、上限和充电状态。图标也可能收在任务栏右侧的「显示隐藏的图标」里。
-- 左键打开设置面板，右键可预选档位。点击「应用上限」才会写入固件，选择 100% 并应用可取消限充。
-- 勾选「开机自启动」，点击「完成」保存并收起面板。以后当前用户每次登录 Windows 时，程序会直接在系统托盘运行。取消勾选后再次点击「完成」即可关闭自启动。
-- 点击右上角的 × 或按 Esc 可放弃本次自启动设置。右键托盘图标选择「退出」可结束本次运行，下次登录仍按已保存的设置启动。
-
-启动项会记录 EXE 的完整路径。移动程序后，请从新位置运行，确认勾选「开机自启动」并点击「完成」更新路径。若在 Windows「设置 → 应用 → 启动」中禁用过该项，请在那里重新启用。
-
-### Python 版
+Python 版使用与托盘版相同的 EC 驱动。安装带有 tkinter 的 Python 3，下载并解压[项目源码](https://github.com/colinzhaoxp/mechrevo-charge-limit/archive/refs/heads/main.zip)，在项目根目录运行以下命令。
 
 ```powershell
 pythonw 电池充电上限.pyw
 ```
 
-界面提供：
+<img src="assets/screenshot.png" width="440" alt="Python 界面，电量已达到 50% 的充电上限">
 
-- 状态四格：当前电量 / 充电状态 / 设定上限 / 限充门控
-- 档位按钮：50 / 60 / 70 / 80 / 90 / 100 %
-- 「取消限充（恢复充满）」：一键清除实时上限与固件存储值，电池恢复充电（实测 12 秒内 `ChargeRate=34034 mW`）
+点击档位立即设置，点击 **100%** 或 **取消限充** 恢复充满。点击 **刷新** 可重新读取电量、供电状态和上限。
 
-**依赖**：Python 3（标准库即可，需要 tkinter）+ 一条能访问 EC 的通道（见下节）。
+</details>
 
-## 两条访问通道（决定你要装什么）
+## 机型兼容性
 
-| 通道 | 需要什么 | 可写地址 | 本机实测 |
-|---|---|---|---|
-| **`\\.\ACPIDriver`（H2RAM）** ← 本项目默认 | 机械革命控制中心提供的 `UWACPIDriver.sys`，**免管理员** | `0x0700–0x07FF` | ✅ 精确停充、可逆、重启不丢 |
-| **ACPI WMI 邮箱**（`root\WMI` → `AcpiTest_MULong.GetSetULong`） | **管理员权限**，不需要 OEM 驱动 | 含 `0x0800` 以上（如存储区 `0x087F`） | ✅ 只读已实测（读回 `0x087F = 50`，与驱动通道逐项吻合）；写入路径**未验证** |
+本项目在 **机械革命无界 15X**（WUJIE15XA，Ryzen 7 8745HS，BIOS N.1.14MRO50）上完成实测。XMG、TUXEDO、Eluktronics 及部分神舟、火影机型也采用同方方案，具体支持情况取决于机型、固件与驱动通道。
 
-第二条来自固件自带的官方 WMI 邮箱（Uniwill 的 AMW0/WMBC 链路，Linux 内核驱动走的就是它）。
-理论上它更强 —— 能直接读写存储区 `0x087F`，不必用「临时开门控 2.5 秒」的技巧 —— 但它需要管理员权限，
-所以本项目默认不走。实测它读回的 `0x087F = 50`，**直接印证了本方法的原理**：上限确实被固件写进了存储区，
-所以才能跨重启持久。详见 [`docs/FINDINGS.md`](docs/FINDINGS.md) 第 6 节。
+| 机型 | 支持情况 | 依据 |
+| --- | --- | --- |
+| 无界 15X · WUJIE15XA | **实测可用** | ACPI 中存在 `INOU0000`，普通用户可通过驱动设置和取消上限。 |
+| 无界 14 SE · 7445HS | 需厂商 WMI 接口 | Windows 下缺少 `INOU0000`，可见 `EmdAcpi_BatteryChargeRationing`。 |
+| 无界 14X · GX4HRXL / 14XA | 需单独适配 | 存在 `INOU0000`，EC 使用独立的 4 KiB MMIO 窗口。 |
+| 无界 14 Pro · WUJIE14 Series-HPT | 尚未验证 | 已知固件使用 `WMID.WMAA`，DSDT 中未发现 `INOU`。 |
+| 星耀 14 · P916F-STX | 不兼容 | 使用 Insyde H2O 固件与 ITE IT5571 EC，采用另一套充电阈值接口。[第三方记录](https://github.com/YMGPwcca/Mechrevo-Xingyao-14) |
 
-### 那个驱动从哪来（请不要转发）
+联想、戴尔、惠普、华硕、宏碁及苹果等使用其他 EC 方案的设备，请使用对应厂商的电池管理工具。
 
-- **官方**：机械革命控制中心。按机型提供，从机械革命官网下载中心选你的型号下载；装上它，
-  `\\.\ACPIDriver` 才会出现。
-- **开源替代**：[OpenRevo](https://github.com/faintonce/open-revo) —— 轻量控制中心，宣称零官方组件依赖。
-- ❌ **不要把本机的 `UWACPIDriver.sys` 转发给别人**：它是 OEM 专有、带签名的**内核驱动**，
-  授权只随你购买的那台整机。转发既有版权问题，也让对方背上「安装来路不明内核驱动」的风险。
-  让对方自己装控制中心，或者走上面的 WMI 通道。
+### 只读自查
 
-## 找不到 EC？先分清你属于哪一类
-
-评论区最常出现的反馈是「按 README 走，在我机器上找不到 EC」——**多半不是操作问题，而是机型平台不统一**。同为机械革命，模具和 EC 体系并不是一套：
-
-| 你的机器 | 平台 | 能否直接用本项目 | 判据 |
-|---|---|---|---|
-| 无界 15X（本项目实测机） | Uniwill/同方 + AMI BIOS | ✅ 免管理员 | ACPI 有 `INOU0000`，`\\.\ACPIDriver` 打得开 |
-| 无界 14 SE（7445HS）等同方/Emdoor 血统 | 同系 EC，但 Windows 下**没有** `INOU0000` 设备 | ⚠️ 改走厂商 ACPI-WMI（需管理员） | `ACPI\PNP0C14\HWMI` 下有 `EmdAcpi_BatteryChargeRationing` 等类 |
-| 无界 14X（GX4HRXL / 14XA） | Uniwill，EC XRAM 走独立的 4 KiB MMIO 窗口 | ⚠️ 寄存器语义相近、通道不同 | 有 `INOU0000`，但访问路径要自己解决 |
-| 无界 14 Pro（WUJIE14 Series-HPT） | 固件只走 `WMID.WMAA`，DSDT 里没有 `INOU` | ❌ 大概率用不了（未见实测成功记录） | 先跑下面的探测脚本 |
-| 机械革命 星耀 14（P916F-STX） | **另一套体系**：Insyde H2O 固件 + ITE IT5571 EC | ❌ 用不了 | ACPI 里没有 `INOU0000` / `ECRR` / `ECRW`；限充是 ITE PMC2 命令族的 T1/T2 双阈值（EC XRAM `0x0D13` / `0x0D14`，端口 I/O `0x68` / `0x6C`），需要内核态端口访问 |
-
-> 星耀 14 一行来自第三方逆向记录（[YMGPwcca/Mechrevo-Xingyao-14](https://github.com/YMGPwcca/Mechrevo-Xingyao-14)）：该记录明确否证了「通用 Uniwill 偏移 `0x07B9`/`0x07D0` 适用于本机」和「存在 `INOU0000`/`ECRR`/`ECRW`」两条假设。无界 14 Pro 一行属于**推断**（同批机型的公开资料里都没有 Windows 免驱动通道），尚未见实测报告。
-
-### 30 秒自查（只读，不改任何东西）
+下载并解压[项目源码](https://github.com/colinzhaoxp/mechrevo-charge-limit/archive/refs/heads/main.zip)，在项目根目录打开 PowerShell，运行[自查脚本](tools/probe_charge_channels.ps1)。脚本以只读方式检查机型、EC 寄存器快照和厂商 WMI 接口。
 
 ```powershell
 powershell -NoProfile -ExecutionPolicy Bypass -File tools/probe_charge_channels.ps1
 ```
 
-输出三段：机型信息 → 免管理员通道能否打开（能读回 `0x0740` 就说明能用）→ `root\WMI` 里有没有厂商电池类。**它不写任何寄存器、不写注册表、不改电源设置。** 开 issue 报机型时，把整段输出贴上来即可。
+- **通道 A 可用** 表示驱动能够读回 `0x0740`。托盘版和 Python 版均使用该通道，正常运行时无需管理员权限。其他机型仍需核对寄存器含义。
+- **仅通道 B 可用** 表示发现了厂商 WMI 接口。两个图形界面目前只支持通道 A，WMI 读写权限和参数取决于具体机型。
+- **两个通道均不可用** 时，请先检查本机型号与控制中心驱动。反馈兼容性问题时，请附上脚本完整输出。[提交 Issue](https://github.com/colinzhaoxp/mechrevo-charge-limit/issues)
 
-### 没有 EC 通道时，思路按这个顺序走
+<details>
+<summary>找不到 EC 时如何判断驱动和厂商接口</summary>
 
-1. **先看厂商 ACPI-WMI 电池类**（探测脚本第 2 段）。
-   - 有 `EmdAcpi_BatteryChargeRationing`（GUID `6B40A935-...`）→ 走它。要点：**必须先枚举实例、再在实例上 `Invoke-CimMethod`**（类级调用会报「无效的方法参数」），且需要管理员权限。已实测的编码（WUJIE14SE / 7445HS）：`SetBatteryChargeRationing(Data)` 的 `Data` 就是上限百分比 0–100，`0` = 充满 —— 与 EC `0x07B9` 的语义一致。其他机型请先只读确认，别照搬数字。
-   - 有 `AcpiTest_MULong.GetSetULong` → 就是本项目这台机器的第二通道（可读写 `0x0800` 以上的存储区，例如 `0x087F`）。
-2. **看官方控制中心是不是「有实现、没入口」**。多台机器的官方 `GCUService` 里其实实现了 `BatteryProtection2`（含 `Set|ReadBatteryChargingLimit_Up` / `_Down`、`CHARGING_UP_LIMIT` / `DOWN_LIMIT` / `RECOVERY` 一类命令），只是 UI 没给这台机型开。这种情况下「设了不生效」多半是入口被隐藏，或者写入被 EC 门控静默吃掉 —— 值得顺这条线挖。
-3. **回到 EC 直写的前提**：ACPI 里有 `INOU0000`，**并且**有一条能到 H2RAM 的通道（官方驱动提供的 `\\.\ACPIDriver`，或 WMI 邮箱）。两个前提缺一个，就不是「换个参数」能解决的。
-4. **不属于本项目、但方向要讲清**：像星耀 14 那样把限充做在 ITE PMC2 端口上的机型，Windows 下写这类寄存器需要内核态端口 I/O（厂商驱动或 Ring0 工具）——本项目不做这件事，也不建议普通用户自己上。Linux 侧已有完整的逆向记录可参考。
-5. **不要做的事**：不要为了限充盲刷 BIOS / EC；不要把别人的 OEM 内核驱动转来转去；网上那种「万能 EC 写工具」（WinRing0 一类）既有签名/授权问题，也可能把充电参数写坏。Linux 内核文档明确警告：部分机型阈值接口实现有缺陷，强行启用**可能损伤电池**。
+- **驱动通道。** 程序依次尝试 `\\.\ACPIDriver` 和 `\\.\ACPIH`。无界 15X 通过 `ACPI\INOU0000` 和 H2RAM 访问 `0x0700–0x07FF`。请从官方渠道安装对应机型的控制中心，避免转发或混用 OEM 内核驱动。另可参考开源控制中心 [OpenRevo](https://github.com/faintonce/open-revo)。
+- **厂商电池类。** 无界 14 SE 的 `ACPI\PNP0C14\HWMI` 提供 `EmdAcpi_BatteryChargeRationing`。该机型需要管理员权限，先枚举实例，再在实例上调用 `Invoke-CimMethod`。实测 `SetBatteryChargeRationing(Data)` 接受 0–100，0 代表充满。其他型号需单独验证。
+- **Uniwill WMI 邮箱。** `root\WMI` 下的 `AcpiTest_MULong.GetSetULong` 使用 AMW0/WMBC 链路。无界 15X 已通过管理员权限读回存储区 `0x087F`，写入路径尚未验证。
+- **控制中心。** 部分机型的 `GCUService` 包含 `BatteryProtection2`、`SetBatteryChargingLimit_Up` 和 `ReadBatteryChargingLimit_Down` 等功能，控制中心界面可能隐藏了入口。
+- **ITE 平台。** 星耀 14 通过 ITE PMC2 管理 T1/T2 双阈值，对应 EC XRAM `0x0D13`、`0x0D14` 以及端口 `0x68`、`0x6C`。Windows 下需要专用内核接口，本项目的 Uniwill 寄存器表仅适用于对应平台。
 
-> 有实测结果欢迎开 issue，附上 `tools/probe_charge_channels.ps1` 的完整输出（机型 + 通道 A/B 结论），这样兼容表能一起补全。
+</details>
 
-## 给 AI agent 的落地说明
+## 工作原理与实测
 
-> 这一节写给「把仓库地址丢给 agent、让它自己动手」的场景。人用请直接看上面的图形界面工具。
+部分机型的控制中心仅提供 100%、80% 和 60% 三档。无界 15X 的固件还会检查平台标识和已存储的上限，单独更新实时上限可能无法启动限充。工具会短暂触发固件的保存逻辑，再恢复原平台值。之后由 EC 执行限充，应用可以退出。
 
-### 0. 先自查，不要跳过
+| 无界 15X 测试场景 | 实测结果 |
+| --- | --- |
+| 从 48% 充电，上限设为 50% | 到 50% 时停止充电，`Charging=False`、`ChargeRate=0`。 |
+| 重启，或关机拔掉电源 10 分钟 | 上限仍为 50%，无需后台程序或登录任务。 |
+| 取消限充 | 12 秒内恢复充电，`ChargeRate=34034 mW`。 |
 
-| 检查项 | 通过条件 |
-|---|---|
-| 机型 | 采用 Uniwill/同方 EC（机械革命 / XMG / TUXEDO / Eluktronics / 部分神舟火影）。**其他品牌到此为止** |
-| 访问通道 | `\\.\ACPIDriver` 能打开（免管理员），或以管理员身份能取到 `AcpiTest_MULong` 实例 |
-| 只读探测 | 能读出 `0x0770` / `0x07C3` / `0x07B9` / `0x0742` |
+EC 由电池持续供电。电池完全耗尽后，如果设置丢失，可重新应用一次上限。
 
-三条都过再往下。**不要盲写寄存器** —— 先只读，再存档，最后才写。
+<details>
+<summary>固件存储、取消限充与自动化验证</summary>
 
-### 1. 最小执行顺序
+1. 核对 Uniwill 平台和可用通道，先只读并保存 `0x0770`、`0x07C3`、`0x07B9`、`0x0742` 的快照。
+2. 将目标百分比写入实时上限 `0x07B9`。当 `0x07C3` 或 `0x0770` 为 4 或 5，或存储上限 `0x087F` 有效时，固件会执行限充控制循环。
+3. 如果平台值需要临时切换，程序将 `0x07C3` 设为 `0x04`，保持 2.5 秒，再恢复原值并回读确认。实测机原值为 `0x07`，ROM ID `0x0770` 始终为 `0xFF`。
+4. 等待约 7 秒，检查 `0x0742` 的 bit 2 与实时上限。可在电量低于上限时接通电源，观察到达目标值后的充电状态。
+5. 取消时将实时上限清零，并再次触发存储，使固件同步清除已存上限。只关闭门控可能导致旧值残留，电池持续停充。
 
-1. **先读并存档原值**：`0x0770`、`0x07C3`、`0x07B9`（回滚要用）
-2. 写 `0x07B9 = 目标百分比`（50 → `0x32`）
-3. 写 `0x07C3 = 0x04`，保持 2.5 秒，**然后恢复原值**（本机为 `0x07`）
-4. 等 7 秒，读 `0x0742` bit2 = 1 → 门控已开
-5. 验证：把电量放到上限以下 → 插电 → 应精确停在目标值（`Charging=False`、`ChargeRate=0`）
-6. **取消时必须写 `0x07B9 = 0` 并再触发一次存储** —— 只关门控、不清上限，会让电池卡住不充电
+通过独立的 WMI 邮箱曾读回 `0x087F = 50`，与设定的 50% 一致。完整寄存器表、门控伪代码和测试记录见[技术笔记](docs/FINDINGS.md)。
 
-完整寄存器语义、门控伪代码、踩坑清单见 [`docs/FINDINGS.md`](docs/FINDINGS.md)。
+</details>
 
-### 2. 文件直链（中文文件名必须 URL 编码）
+<details>
+<summary>源码构建、自动发布与上游文件</summary>
 
-如需 Windows 托盘版源码，请下载[本仓库 ZIP](https://github.com/colinzhaoxp/mechrevo-charge-limit/archive/refs/heads/main.zip)。以下链接指向 Leo-stro 的上游项目。
+在安装了 Windows 11 SDK 的 Visual Studio 2022 x64 开发者 PowerShell 中，从项目根目录执行以下命令。脚本从 NuGet 获取依赖并将程序和运行库输出到 `dist`。
 
-```
-README.md     https://raw.githubusercontent.com/Leo-stro/mechrevo-charge-limit/main/README.md
-逆向记录       https://raw.githubusercontent.com/Leo-stro/mechrevo-charge-limit/main/docs/FINDINGS.md
-主程序         https://raw.githubusercontent.com/Leo-stro/mechrevo-charge-limit/main/%E7%94%B5%E6%B1%A0%E5%85%85%E7%94%B5%E4%B8%8A%E9%99%90.pyw
-整仓 ZIP       https://github.com/Leo-stro/mechrevo-charge-limit/archive/refs/heads/main.zip
-自查脚本       https://raw.githubusercontent.com/Leo-stro/mechrevo-charge-limit/main/tools/probe_charge_channels.ps1
+```powershell
+.\native\build.ps1
 ```
 
-（未编码的中文路径会直接报错 —— 这是最容易踩的一脚。）
+推送到 `main` 的改动涉及托盘源码、应用图标、许可证或发布工作流时，GitHub Actions 会构建 `build-` 开头的预发布版。发布正式 Release 时，工作流按对应标签编译并附加 ZIP。[构建脚本](native/build.ps1) · [发布工作流](.github/workflows/windows-release.yml) · [构建记录](https://github.com/colinzhaoxp/mechrevo-charge-limit/actions/workflows/windows-release.yml)
 
-## 取消 / 还原
+本仓库的[源码 ZIP](https://github.com/colinzhaoxp/mechrevo-charge-limit/archive/refs/heads/main.zip) 包含托盘版和 Python 版。以下为 Leo-stro 上游文件直链，中文文件名已做 URL 编码。
 
-点界面上的「取消限充（恢复充满）」即可。它会：
+[说明](https://raw.githubusercontent.com/Leo-stro/mechrevo-charge-limit/main/README.md) · [技术记录](https://raw.githubusercontent.com/Leo-stro/mechrevo-charge-limit/main/docs/FINDINGS.md) · [Python 工具](https://raw.githubusercontent.com/Leo-stro/mechrevo-charge-limit/main/%E7%94%B5%E6%B1%A0%E5%85%85%E7%94%B5%E4%B8%8A%E9%99%90.pyw) · [自查脚本](https://raw.githubusercontent.com/Leo-stro/mechrevo-charge-limit/main/tools/probe_charge_channels.ps1) · [上游 ZIP](https://github.com/Leo-stro/mechrevo-charge-limit/archive/refs/heads/main.zip)
 
-1. 把 `0x07B9` 写 0
-2. 再走一次"临时开门控"，让固件把「无限制」也写进存储区
-3. 门控自动回落 → 恢复原厂行为
-
-**不需要管理员权限、不需要重启、不留残留。**
-
-> ⚠️ 只写 `0x0770 = 0xFF`（或只关任一门控条件）而**不清 `0x07B9`** 是不够的：`0x07B9` 残留旧值会让固件继续认为"已达上限"，表现是**电池完全不充电**（实测插电挂 30 分钟、`ChargeRate` 一直是 0）。这个坑已写进代码。
-
-## 适用与不适用
-
-| | 说明 |
-|---|---|
-| ✅ 适用 | 采用 Uniwill/同方 EC 的机型（机械革命、XMG、TUXEDO、Eluktronics、部分神舟/火影） |
-| ⚠️ 需先探测 | 同产品线不同型号的寄存器语义可能微调，**应先只读探测再写入**（见 `docs/FINDINGS.md`） |
-| ❌ 不适用 | 联想 / 戴尔 / 惠普 / 华硕 / 宏碁 / 苹果等 —— EC 固件完全不同，寄存器地址表对不上。这类机型请用原厂工具（Lenovo Vantage、Dell Power Manager、MyASUS 等） |
-| ⛔ 同品牌也可能不适用 | 机械革命内部平台不统一：星耀 14 是 Insyde 固件 + ITE PMC2（另一套体系），无界 14 Pro / 14 SE 在 Windows 下没有 `INOU0000` 通道。**先跑 [`tools/probe_charge_channels.ps1`](tools/probe_charge_channels.ps1) 自查**（见上文「找不到 EC？」一节） |
+</details>
 
 ## 风险与免责
 
-- 本方案写入的是**未公开的 EC 寄存器**，属于社区逆向成果，非官方支持的功能。
-- Linux 内核文档对同类操作有明确警告：*某些设备未正确实现充电阈值接口，强行启用**可能损坏电池***。本项目已在 WUJIE15XA 上实测正常（精确停充、可逆、温度风扇无异常），但**长期风险无法保证**。
-- 写入的都是易失 RAM（存储区除外），**不刷固件、不碰闪存**。
-- 作者不对任何硬件损坏、数据丢失负责，操作自负风险。
+本工具基于社区逆向研究，操作未公开的 EC 寄存器，写入范围为运行时 RAM 和固件管理的上限存储区。请避免盲刷 BIOS、EC 或使用通用工具强行写入。部分设备的充电阈值接口存在实现缺陷，强制启用可能损伤电池。[Linux 内核文档](https://docs.kernel.org/next/admin-guide/laptops/uniwill-laptop.html)
 
-## 致谢
+无界 15X 实测限充可逆，测试期间温度和风扇正常。其他机型和长期使用仍存在不确定性。使用者自行承担风险，作者对硬件损坏或数据丢失免责。
 
-- [w568w](https://gist.github.com/w568w/957976b59906e0ce5d6c13ad342e1593) —— EC 固件充电逻辑逆向的奠基工作（`0x07C3` / `0x0770` / `0x087F` 语义原始出处）
-- [losewayy/uniwill-ec-charge-limit](https://github.com/losewayy/uniwill-ec-charge-limit) —— 门控钉扎方案与 IOCTL 协议
-- [ArchWiki: Mechrevo WUJIE14X](https://wiki.archlinux.org/title/Mechrevo_WUJIE14X) —— 临时改 `0x07C3` 触发存储的原始做法
-- [tuxedocomputers/tuxedo-drivers](https://github.com/tuxedocomputers/tuxedo-drivers) —— WMI mailbox 协议参考
-- [Linux `uniwill-laptop` 驱动](https://docs.kernel.org/next/admin-guide/laptops/uniwill-laptop.html) —— 权威寄存器表与功能位定义
+## 致谢与许可
 
-## 许可
+- EC 充电控制逻辑与门控条件的逆向分析来自 [w568w](https://gist.github.com/w568w/957976b59906e0ce5d6c13ad342e1593)。
+- 驱动 IOCTL 协议与门控方案参考 [losewayy/uniwill-ec-charge-limit](https://github.com/losewayy/uniwill-ec-charge-limit)。
+- 临时切换平台值以触发固件存储的方法参考 [ArchWiki · Mechrevo WUJIE14X](https://wiki.archlinux.org/title/Mechrevo_WUJIE14X)。
+- WMI 邮箱协议和寄存器定义参考 [tuxedo-drivers](https://github.com/tuxedocomputers/tuxedo-drivers) 和 [Linux uniwill-laptop 驱动文档](https://docs.kernel.org/next/admin-guide/laptops/uniwill-laptop.html)。
 
-MIT
+本项目采用 [MIT 许可证](LICENSE)。

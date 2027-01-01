@@ -1,145 +1,114 @@
-# Battery Charge Limit for Mechrevo / TongFang (Uniwill) laptops on Windows
+<p align="center">
+  <img src="assets/icon_source_800.png" width="64" alt="">
+</p>
 
-This project is a fork of [Leo-stro/mechrevo-charge-limit](https://github.com/Leo-stro/mechrevo-charge-limit).
-It builds on the original EC charge-limit implementation and Python utility by adding a
-[Win32 system tray app and a WinUI 3 settings panel](native/).
+<h1 align="center">Battery Charge Limit</h1>
 
-> The OEM "battery protection mode" in Mechrevo Control Console often does nothing — the battery keeps
-> charging to 100%. This project sets a real charge limit (e.g. 50%) on Windows, and the setting
-> **survives reboot, shutdown and unplugging the adapter** — no background service, no startup task,
-> no admin rights required.
+<p align="center">Set a charging limit on Windows for compatible Mechrevo and other TongFang (Uniwill) laptops.</p>
 
-**Scope: laptops using the Uniwill / TongFang EC firmware family** (Mechrevo, XMG, TUXEDO, Eluktronics,
-some Hasee / Huoying models). It is **not** a universal tool — Lenovo / Dell / HP / ASUS / Acer / Apple
-use completely different EC firmware, and those vendors usually ship their own working utilities.
+<p align="center">
+  <a href="https://github.com/colinzhaoxp/mechrevo-charge-limit/releases"><strong>Download for Windows x64 (preview)</strong></a> ·
+  <a href="#compatibility">Compatibility</a> ·
+  <a href="#quick-start">Quick start</a> ·
+  <a href="README.md">简体中文</a>
+</p>
 
-Tested on: **Mechrevo WUJIE15XA (Ryzen 7 8745HS, BIOS N.1.14MRO50)**
+<p align="center">
+  <img src="assets/tray-panel.png" width="368" alt="Windows tray panel showing a 64% battery level and an 80% charge limit">
+</p>
 
-![UI](assets/screenshot.png)
+Tested on the **Mechrevo WUJIE 15X** (WUJIE15XA, Ryzen 7 8745HS, BIOS N.1.14MRO50). The firmware kept the limit across restarts, shutdowns and unplugging, even with the app closed.
 
-## The problem
+This fork adds a [Win32 tray app and WinUI 3 panel](native/) to the charge-limit implementation and Python utility from [Leo-stro/mechrevo-charge-limit](https://github.com/Leo-stro/mechrevo-charge-limit).
 
-The EC firmware gates the charge-limit control loop behind a product-line check:
+## Quick start
 
-```c
-bool state_is(uint8_t v) { return xram[0x07C3] == v || xram[0x0770] == v; }
+1. **Check your model.** Both apps use a compatible embedded controller (EC) driver. On the tested model, Mechrevo Control Console provides `UWACPIDriver.sys`. For other models, run the [read-only check](#compatibility) first.
+2. **Install the runtime.** The tray app requires [Windows App Runtime 1.8 (x64)](https://aka.ms/windowsappsdk/1.8/latest/windowsappruntimeinstall-x64.exe).
+3. **Run the tray app.** Download `ChargeLimit-windows-x64.zip` from [Releases](https://github.com/colinzhaoxp/mechrevo-charge-limit/releases). Extract the entire ZIP and run `ChargeLimit.exe`. Keep `Microsoft.WindowsAppRuntime.Bootstrap.dll` beside the executable.
+4. **Set the limit.** Choose 50%, 60%, 70%, 80% or 90%, then click **应用上限** (Apply limit). Allow about 10 seconds for confirmation. To restore full charging, select **100%** and apply it.
 
-bool limit_enabled = state_is(4) || state_is(5);
-if (!limit_enabled) {
-    uint8_t stored = xram[0x087F] & 0x7f;
-    if (stored == 0 || stored > 100) { disable_control(); return; }
-}
-enable_control();   // uses live limit xram[0x07B9]
-store_limit();      // live limit -> stored limit xram[0x087F]
-```
+Left-click the tray icon to open the panel, or right-click to preselect a percentage. **应用上限** appears when you select a different limit. The panel shows the active limit beside the battery gauge.
 
-On this machine `0x07C3 = 0x07` and `0x0770 = 0xFF`, so the gate never opens and writes to `0x07B9`
-are silently ignored — that is why the OEM switch appears to do nothing.
+**Start at sign-in** is optional. Check or clear **开机自启动**, then click **完成** (Done) to save. After moving the executable, save again from its new location. Closing with × or Esc discards changes to the startup preference. **退出** (Exit) ends the current tray session and preserves that preference.
 
-## The approach: trigger the firmware's own store path
+<details>
+<summary>Use the standalone Python utility</summary>
 
-Instead of pinning the ROM ID (`0x0770 = 0x04`) — which touches an identity byte and is volatile —
-this project briefly makes the gate condition true, so the firmware copies the live limit into its
-stored-limit area. Afterwards the gate stays open on its own:
-
-```
-1. write 0x07B9 = <limit %>
-2. write 0x07C3 = 0x04, hold 2.5 s      # gate temporarily true -> firmware runs store_limit()
-3. write 0x07C3 back to its original value (0x07 on this machine), then read it back
-4. wait 7 s, read 0x0742 bit2 == 1      # success
-```
-
-### Verified persistence
-
-| Scenario | Result |
-|---|---|
-| Reboot | ✅ kept |
-| Shutdown + unplug adapter + 10 min | ✅ kept |
-| Then charging from 48% | ✅ stops exactly at 50% (`Charging=False`, `ChargeRate=0`) |
-| Background process needed | ❌ none (nothing was running during the test) |
-| Admin rights needed | ❌ none |
-| Identity byte modified | ❌ no — `0x0770` stayed `0xFF` |
-
-## Usage
-
-### Windows tray app (x64)
-
-Download **`ChargeLimit-windows-x64.zip`** from [Releases](https://github.com/colinzhaoxp/mechrevo-charge-limit/releases), extract the entire archive and run `ChargeLimit.exe`. Keep `Microsoft.WindowsAppRuntime.Bootstrap.dll` in the same folder. The app requires [Windows App Runtime 1.8 (x64)](https://aka.ms/windowsappsdk/1.8/latest/windowsappruntimeinstall-x64.exe) and a compatible Uniwill driver.
-
-When a push to `main` changes the tray app, its icon, the license or the release workflow, [GitHub Actions](https://github.com/colinzhaoxp/mechrevo-charge-limit/actions/workflows/windows-release.yml) builds a `build-` prerelease. Publishing a GitHub Release also builds the app from the tagged commit and attaches the ZIP to that release.
-
-Check **开机自启动** and click **完成** (Done) to save and close the panel. The app will start in the system tray whenever you sign in to Windows. To turn this off, clear the checkbox and click **完成** again. If you move the app, repeat these steps from the new location to update the startup path.
-
-Use **应用上限** (Apply limit) to write a charge limit to the firmware. Choosing **退出** (Exit) from the tray menu ends the current session and preserves your startup preference.
-
-### Python utility
+With Python 3, tkinter and the same EC driver installed, run this command from the repository root.
 
 ```powershell
 pythonw 电池充电上限.pyw
 ```
 
-Buttons: 50 / 60 / 70 / 80 / 90 / 100 %, plus **"取消限充（恢复充满）"** (disable) which clears both the
-live limit and the stored limit and immediately restores normal charging.
+Click a percentage to apply it immediately. **100%** and **取消限充** (Clear limit) both clear the live and stored limits.
 
-Requires Python 3 with tkinter, and the Mechrevo Control Console (it provides `UWACPIDriver.sys`,
-device node `\\.\ACPIDriver`).
+<img src="assets/screenshot.png" width="440" alt="Python utility showing charging stopped at the 50% limit">
 
-## "Where is the EC?" — check which family your laptop belongs to
+</details>
 
-The most common feedback is "I followed the README, but I can't find the EC on my machine". That is
-usually **not** a usage mistake: Mechrevo ships several different platforms, and the register layout /
-access path differs between them.
+## Compatibility
 
-| Your laptop | Platform | Works with this project? | How to tell |
-|---|---|---|---|
-| WUJIE 15X (the tested unit) | Uniwill/TongFang + AMI BIOS | ✅ no admin needed | `INOU0000` exists, `\\.\ACPIDriver` opens |
-| WUJIE 14 SE (7445HS) and similar | same EC family, but Windows exposes **no** `INOU0000` device | ⚠️ use the vendor ACPI-WMI classes instead (needs admin) | `ACPI\PNP0C14\HWMI` exposes `EmdAcpi_BatteryChargeRationing` |
-| WUJIE 14X (GX4HRXL / 14XA) | Uniwill, EC XRAM behind a 4 KiB MMIO window | ⚠️ similar registers, different path | `INOU0000` present, access path is yours to build |
-| WUJIE 14 Pro (WUJIE14 Series-HPT) | only `WMID.WMAA`; no `INOU` in the DSDT | ❌ most likely not usable (no success report yet) | run the probe script below |
-| Xingyao 14 (P916F-STX) | **a different system**: Insyde H2O firmware + ITE IT5571 EC | ❌ not usable | no `INOU0000` / `ECRR` / `ECRW`; the limiter lives in the ITE PMC2 command family (T1/T2 thresholds in EC XRAM `0x0D13` / `0x0D14`, ports `0x68` / `0x6C`), which needs kernel-mode port I/O |
+The EC platform varies even within a single product line. Some XMG, TUXEDO, Eluktronics, Hasee and Huoying laptops also use Uniwill firmware. For Lenovo, Dell, HP, ASUS, Acer and Apple devices, use the manufacturer's charging controls.
 
-> The Xingyao 14 row comes from a third-party reverse-engineering reference
-> ([YMGPwcca/Mechrevo-Xingyao-14](https://github.com/YMGPwcca/Mechrevo-Xingyao-14)), which explicitly
-> rejects both "the generic Uniwill offsets `0x07B9`/`0x07D0` apply here" and "`INOU0000`/`ECRR`/`ECRW` exist".
-> The WUJIE 14 Pro row is an **inference** (no public Windows path, no success report seen yet).
+| Mechrevo model | Status | Hardware or driver evidence |
+| --- | --- | --- |
+| WUJIE 15X (WUJIE15XA) | Verified | Uniwill EC, AMI BIOS and `INOU0000`. The driver works without administrator rights. |
+| WUJIE 14 SE (7445HS) | Vendor WMI available | Windows exposes `EmdAcpi_BatteryChargeRationing` via `ACPI\PNP0C14\HWMI` but lacks the `INOU0000` device. |
+| WUJIE 14X (GX4HRXL / 14XA) | Different access path | `INOU0000` is present. The EC uses a separate 4 KiB MMIO window. |
+| WUJIE 14 Pro (WUJIE14 Series-HPT) | Likely incompatible | The DSDT exposes `WMID.WMAA` without `INOU`. Compatibility remains unconfirmed. |
+| Xingyao 14 (P916F-STX) | Incompatible | Insyde H2O and an ITE IT5571 controller use PMC2 thresholds. [Third-party findings](https://github.com/YMGPwcca/Mechrevo-Xingyao-14) |
 
-### 30-second self-check (read-only, changes nothing)
+### Read-only check
+
+Run the following command from the repository root. The script reports your model and available interfaces without changing EC registers, the Windows registry or power settings. [Probe source](tools/probe_charge_channels.ps1)
 
 ```powershell
 powershell -NoProfile -ExecutionPolicy Bypass -File tools/probe_charge_channels.ps1
 ```
 
-It reports the machine identity, whether the no-admin channel opens (if `0x0740` reads back, you can use
-this project), and which vendor battery classes exist under `root\WMI`. **It writes no register, no
-registry key, no power setting.** When opening an issue, paste its full output.
+- **Channel A** checks whether `\\.\ACPIDriver` or `\\.\ACPIH` can read `0x0740`. A successful read confirms driver access. Verify the register layout for your model before applying a limit.
+- **Channel B** lists vendor battery classes in `root\WMI`. Both apps require channel A. The WMI findings are for diagnostics and research.
 
-### If there is no EC channel, try in this order
+For help identifying a model, include the full probe output in a [GitHub issue](https://github.com/colinzhaoxp/mechrevo-charge-limit/issues).
 
-1. **Vendor ACPI-WMI battery classes first.** `EmdAcpi_BatteryChargeRationing` (GUID `6B40A935-...`):
-   you must **enumerate the instance and call `Invoke-CimMethod` on it** (class-level calls fail with
-   "invalid method parameter"), and it needs admin. Measured on a WUJIE 14 SE (7445HS):
-   `SetBatteryChargeRationing(Data)` takes the limit percentage 0-100, `0` = full — same semantics as
-   EC `0x07B9`. Verify read-only on your own model first.
-2. **Check whether the OEM control center implements it but hides the entry.** On several models the
-   shipped `GCUService` does implement `BatteryProtection2` (`Set|ReadBatteryChargingLimit_Up`/`_Down`,
-   `CHARGING_UP_LIMIT`/`DOWN_LIMIT`/`RECOVERY`), the UI simply does not expose it for that SKU.
-3. **Direct EC writes need two preconditions**: `INOU0000` in ACPI, and a path to H2RAM (the OEM
-   driver's `\\.\ACPIDriver`, or the WMI mailbox). Missing either one is not a parameter problem.
-4. **Machines like the Xingyao 14** keep the limiter behind ITE PMC2 port I/O, which requires kernel-mode
-   port access on Windows. This project does not do that, and we do not recommend users roll their own.
-5. **Do not**: blind-flash BIOS/EC firmware, redistribute someone else's OEM kernel driver, or reach for
-   a generic "EC writer" (WinRing0-style). The Linux kernel documentation warns that forcing a
-   charge-threshold interface on a device that implements it poorly **may damage the battery**.
+## Technical details
 
-## Risk / disclaimer
+<details>
+<summary>How the firmware stores the limit and what was verified</summary>
 
-Writes go to undocumented EC registers — community reverse-engineering, not a supported feature.
-The Linux kernel documentation warns that forcing the charge-threshold interface on devices that do not
-properly implement it *may damage the battery*. Verified working and reversible on WUJIE15XA, but no
-long-term guarantee. All writes are volatile RAM (except the stored-limit area); no firmware flashing.
-Use at your own risk.
+On the WUJIE15XA, the firmware uses the live limit at `0x07B9` when the platform value or ROM ID equals 4 or 5, or when a valid limit is stored at `0x087F`. The factory values (`0x07C3 = 0x07`, `0x0770 = 0xFF`) explain why the OEM switch can have no effect with an empty stored limit.
 
-## Credits
+The utility sets the live limit and briefly sets `0x07C3` to `0x04` for 2.5 seconds so the firmware saves it. It restores and verifies the original platform value, then waits seven seconds to check bit 2 of `0x0742`. The ROM ID stays at `0xFF`. Clearing the limit repeats the storage cycle with a value of zero.
+
+After a shutdown and ten minutes unplugged, the test laptop charged from 48% to exactly 50% (`Charging=False`, `ChargeRate=0`). Clearing the limit restored charging within 12 seconds. The [register map and test results](docs/FINDINGS.md) include the firmware logic and readback data.
+
+</details>
+
+<details>
+<summary>Alternative interfaces and model-specific findings</summary>
+
+- On the WUJIE 14 SE (7445HS), `EmdAcpi_BatteryChargeRationing` requires administrator rights and an instance-level `Invoke-CimMethod` call. The tested `SetBatteryChargeRationing(Data)` encoding uses percentages from 0 to 100, with 0 restoring full charging. Verify each model independently.
+- The Uniwill `AcpiTest_MULong.GetSetULong` mailbox requires administrator rights. Read-only tests confirmed the stored value at `0x087F`. Writes over this interface remain unverified.
+- Some OEM `GCUService` versions implement `BatteryProtection2` with upper and lower limits even when the control center hides them. Direct EC access on the tested platform depends on `INOU0000` and an H2RAM driver.
+- The Xingyao 14 uses T1/T2 thresholds at `0x0D13` and `0x0D14` via ports `0x68` and `0x6C`. This requires kernel-mode port access and a different protocol.
+
+</details>
+
+<details>
+<summary>Build and release the Windows app</summary>
+
+Run `.\native\build.ps1` in a Visual Studio 2022 x64 Developer PowerShell with the Windows 11 SDK. The script downloads its NuGet dependencies and places the executable and bootstrap DLL in `dist`.
+
+[GitHub Actions](https://github.com/colinzhaoxp/mechrevo-charge-limit/actions/workflows/windows-release.yml) creates a `build-` prerelease when a push to `main` changes the tray app, icon, license or release workflow. Publishing a release builds the tagged commit and attaches the ZIP.
+
+</details>
+
+## Hardware risks
+
+The apps write to undocumented EC registers. The tested procedure changes volatile RAM and the stored limit without flashing firmware. Forcing unsupported thresholds can damage the battery. Long-term effects remain unknown. Use the correct OEM driver for your model and avoid redistributed kernel drivers, generic EC writers and speculative BIOS or EC flashes. Use at your own risk.
+
+## Credits and license
 
 [w568w](https://gist.github.com/w568w/957976b59906e0ce5d6c13ad342e1593) ·
 [losewayy/uniwill-ec-charge-limit](https://github.com/losewayy/uniwill-ec-charge-limit) ·
@@ -147,6 +116,4 @@ Use at your own risk.
 [tuxedo-drivers](https://github.com/tuxedocomputers/tuxedo-drivers) ·
 [Linux `uniwill-laptop` driver](https://docs.kernel.org/next/admin-guide/laptops/uniwill-laptop.html)
 
-Technical details and pitfalls: [`docs/FINDINGS.md`](docs/FINDINGS.md)
-
-MIT License
+[MIT License](LICENSE)

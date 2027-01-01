@@ -37,6 +37,7 @@ struct Battery {
         } else if (power.ACLineStatus == 1) {
             if (power.BatteryFlag == 255) status = L"已接通电源";
             else if (power.BatteryFlag & 8) status = L"正在充电";
+            else if (level == 100) status = L"已充满";
             else if (state.active && state.limit > 0 && level >= state.limit)
                 status = L"已达上限，停止充电";
             else status = L"已接通电源，未充电";
@@ -45,8 +46,8 @@ struct Battery {
 };
 
 inline std::wstring limitText(const charge::State& state) {
-    if (state.limit < 0) return L"无法读取限充状态";
+    if (state.limit < 0) return L"无法读取充电上限";
     if (state.limit == 0) return L"未限制充电";
     if (!state.active) return L"限充未生效";
-    return L"上限 " + std::to_wstring(state.limit) + L"%";
+    return L"当前上限 " + std::to_wstring(state.limit) + L"%";
 }
