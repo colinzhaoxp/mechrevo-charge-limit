@@ -26,6 +26,29 @@ using namespace Xaml;
 using namespace Xaml::Controls;
 using namespace Xaml::Controls::Primitives;
 
+constexpr wchar_t RunKey[] = LR"(Software\Microsoft\Windows\CurrentVersion\Run)";
+constexpr wchar_t RunName[] = L"Mechrevo.ChargeLimit";
+
+const wchar_t* saveStartup(bool enabled, const std::wstring& registered) {
+    if (!enabled) {
+        if (registered.empty()) return nullptr;
+        const auto status = RegDeleteKeyValueW(HKEY_CURRENT_USER, RunKey, RunName);
+        if (status == ERROR_SUCCESS || status == ERROR_FILE_NOT_FOUND) return nullptr;
+        return L"无法移除启动项，请检查权限";
+    }
+
+    const auto path = executablePath();
+    if (path.empty()) return L"无法获取程序路径";
+    const auto command = L"\"" + path + L"\" --tray";
+    if (command == registered) return nullptr;
+    // Windows limits the entire Run command line to 260 characters.
+    if (command.size() > MAX_PATH) return L"路径过长，请将程序移至较短的路径";
+    const auto bytes = static_cast<DWORD>((command.size() + 1) * sizeof(wchar_t));
+    if (RegSetKeyValueW(HKEY_CURRENT_USER, RunKey, RunName, REG_SZ, command.c_str(), bytes) != ERROR_SUCCESS)
+        return L"无法保存启动项，请检查权限";
+    return nullptr;
+}
+
 hstring panelMarkup() {
     auto resource = FindResourceW(nullptr, MAKEINTRESOURCEW(2), RT_RCDATA);
     auto data = LoadResource(nullptr, resource);
@@ -42,6 +65,7 @@ struct ChargePanel : ApplicationT<ChargePanel, Markup::IXamlMetadataProvider> {
     Grid root{nullptr};
     std::vector<ToggleButton> buttons;
     charge::State current;
+    std::wstring registeredStartup;
     int selection = -1;
     bool writing = false;
 
@@ -57,6 +81,33 @@ struct ChargePanel : ApplicationT<ChargePanel, Markup::IXamlMetadataProvider> {
     template<typename T>
     T control(const wchar_t* name) const {
         return root.FindName(name).as<T>();
+    }
+
+    void loadStartup() {
+        auto startup = control<CheckBox>(L"StartAtLogin");
+        wchar_t command[MAX_PATH + 1]{};
+        DWORD bytes = sizeof(command);
+        const auto status = RegGetValueW(HKEY_CURRENT_USER, RunKey, RunName, RRF_RT_REG_SZ,
+                                         nullptr, command, &bytes);
+        if (status == ERROR_SUCCESS) {
+            registeredStartup = command;
+            startup.IsChecked(!registeredStartup.empty());
+        } else if (status != ERROR_FILE_NOT_FOUND) {
+            startup.IsEnabled(false);
+            control<TextBlock>(L"StartupHint").Text(L"无法读取 Windows 启动项");
+        }
+    }
+
+    void finish() {
+        if (writing) return;
+        const auto startup = control<CheckBox>(L"StartAtLogin");
+        if (startup.IsEnabled()) {
+            if (auto error = saveStartup(startup.IsChecked().Value(), registeredStartup)) {
+                control<TextBlock>(L"StartupHint").Text(error);
+                return;
+            }
+        }
+        window.Close();
     }
 
     void updatePower() {
@@ -81,13 +132,14 @@ struct ChargePanel : ApplicationT<ChargePanel, Markup::IXamlMetadataProvider> {
         control<Button>(L"Apply").IsEnabled(available && changed);
         control<Button>(L"Refresh").IsEnabled(!writing);
         control<Button>(L"ClosePanel").IsEnabled(!writing);
+        control<Button>(L"Done").IsEnabled(!writing);
 
         auto message = control<TextBlock>(L"Message");
         if (writing) message.Text(L"正在设置，约需 10 秒…");
         else if (!available) message.Text(L"无法读取 EC，请检查驱动后刷新");
         else if (!changed) message.Text(L"选择 100% 可取消限充");
-        else if (selection == 100) message.Text(L"将取消限充，恢复充满");
-        else message.Text(L"将充电上限设为 " + std::to_wstring(selection) + L"%");
+        else if (selection == 100) message.Text(L"点「应用上限」取消限充");
+        else message.Text(L"点「应用上限」设为 " + std::to_wstring(selection) + L"%");
     }
 
     void refresh(int requested = 0) {
@@ -157,7 +209,7 @@ struct ChargePanel : ApplicationT<ChargePanel, Markup::IXamlMetadataProvider> {
         const RECT work = monitor.rcWork;
         appWindow.Move({work.left, work.top});
         const auto dpi = GetDpiForWindow(hwnd);
-        appWindow.Resize({MulDiv(402, dpi, 96), MulDiv(298, dpi, 96)});
+        appWindow.Resize({MulDiv(402, dpi, 96), MulDiv(352, dpi, 96)});
         const auto size = appWindow.Size();
         const int gap = MulDiv(12, dpi, 96);
         appWindow.Move({work.right - size.Width - gap, work.bottom - size.Height - gap});
@@ -183,12 +235,14 @@ struct ChargePanel : ApplicationT<ChargePanel, Markup::IXamlMetadataProvider> {
         }
         control<Button>(L"Refresh").Click([this](auto&&, auto&&) { refresh(); });
         control<Button>(L"Apply").Click([this](auto&&, auto&&) { apply(); });
+        control<Button>(L"Done").Click([this](auto&&, auto&&) { finish(); });
         control<Button>(L"ClosePanel").Click([this](auto&&, auto&&) { window.Close(); });
         root.KeyDown([this](auto&&, const Xaml::Input::KeyRoutedEventArgs& args) {
             if (!writing && args.Key() == Windows::System::VirtualKey::Escape) window.Close();
         });
         window.Content(root);
         placeWindow();
+        loadStartup();
         refresh();
         window.Activate();
         PostMessageW(tray, PanelReady, reinterpret_cast<WPARAM>(hwnd), 0);

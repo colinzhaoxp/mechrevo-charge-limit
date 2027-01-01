@@ -5,6 +5,7 @@
         <RowDefinition Height="Auto"/>
         <RowDefinition Height="*"/>
         <RowDefinition Height="Auto"/>
+        <RowDefinition Height="Auto"/>
     </Grid.RowDefinitions>
     <Grid Margin="20,12,12,10">
         <TextBlock Text="电池充电上限" VerticalAlignment="Center" Style="{ThemeResource BodyStrongTextBlockStyle}"/>
@@ -42,8 +43,7 @@
         <TextBlock Margin="0,18,0,9" Text="选择充电上限" Style="{ThemeResource BodyStrongTextBlockStyle}"/>
         <Grid x:Name="Choices" ColumnSpacing="6"/>
     </StackPanel>
-    <Grid Grid.Row="2" Background="{ThemeResource LayerFillColorDefaultBrush}"
-          BorderBrush="{ThemeResource DividerStrokeColorDefaultBrush}" BorderThickness="0,1,0,0" Padding="20,14">
+    <Grid Grid.Row="2" Margin="20,0,20,14">
         <Grid.ColumnDefinitions>
             <ColumnDefinition Width="*"/>
             <ColumnDefinition Width="Auto"/>
@@ -51,7 +51,23 @@
         <TextBlock x:Name="Message" VerticalAlignment="Center" Margin="0,0,10,0" TextWrapping="Wrap"
                    AutomationProperties.LiveSetting="Polite" Foreground="{ThemeResource TextFillColorSecondaryBrush}"
                    Style="{ThemeResource CaptionTextBlockStyle}"/>
-        <Button Grid.Column="1" x:Name="Apply" MinWidth="90" Content="应用" IsEnabled="False"
+        <Button Grid.Column="1" x:Name="Apply" MinWidth="90" Content="应用上限" IsEnabled="False"/>
+    </Grid>
+    <Grid Grid.Row="3" Background="{ThemeResource LayerFillColorDefaultBrush}"
+          BorderBrush="{ThemeResource DividerStrokeColorDefaultBrush}" BorderThickness="0,1,0,0" Padding="20,12">
+        <Grid.ColumnDefinitions>
+            <ColumnDefinition Width="*"/>
+            <ColumnDefinition Width="Auto"/>
+        </Grid.ColumnDefinitions>
+        <CheckBox x:Name="StartAtLogin" AutomationProperties.Name="开机自启动">
+            <StackPanel Spacing="2">
+                <TextBlock Text="开机自启动"/>
+                <TextBlock x:Name="StartupHint" Text="登录 Windows 后在系统托盘运行" TextWrapping="Wrap"
+                           AutomationProperties.LiveSetting="Polite" Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                           Style="{ThemeResource CaptionTextBlockStyle}"/>
+            </StackPanel>
+        </CheckBox>
+        <Button Grid.Column="1" x:Name="Done" MinWidth="90" Content="完成" VerticalAlignment="Center"
                 Style="{ThemeResource AccentButtonStyle}"/>
     </Grid>
 </Grid>

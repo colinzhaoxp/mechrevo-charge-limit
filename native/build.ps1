@@ -44,7 +44,7 @@ try {
         "/I$build\generated", "/I$ui\include", "/I$foundation\include", "/Fo$build/", "/Fe$dist\ChargeLimit.exe",
         'tray.cpp', 'panel.cpp', 'charge.cpp', "$build\app.res",
         '/link', '/SUBSYSTEM:WINDOWS', '/MANIFEST:NO', '/OPT:REF', '/OPT:ICF',
-        'user32.lib', 'shell32.lib', 'comctl32.lib', 'uuid.lib', 'windowsapp.lib',
+        'user32.lib', 'shell32.lib', 'comctl32.lib', 'advapi32.lib', 'uuid.lib', 'windowsapp.lib',
         "$foundation\lib\native\x64\Microsoft.WindowsAppRuntime.Bootstrap.lib"
     )
     cl.exe @options

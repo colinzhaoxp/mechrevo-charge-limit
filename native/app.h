@@ -13,6 +13,13 @@ inline constexpr UINT PowerChanged = WM_APP + 105;
 
 int runPanel(HWND tray);
 
+inline std::wstring executablePath() {
+    wchar_t path[MAX_PATH];
+    const DWORD length = GetModuleFileNameW(nullptr, path, MAX_PATH);
+    if (!length || length >= MAX_PATH) return {};
+    return {path, length};
+}
+
 struct Battery {
     std::wstring percent = L"—";
     std::wstring status = L"电源状态未知";

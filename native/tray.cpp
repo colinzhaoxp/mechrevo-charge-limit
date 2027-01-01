@@ -1,6 +1,7 @@
 #include "app.h"
 #include <shellapi.h>
 #include <windowsx.h>
+#include <cstdlib>
 
 namespace {
 
@@ -56,6 +57,20 @@ void activatePanel() {
     pending = 0;
 }
 
+void requestPanel() {
+    // A simultaneous logon launch may own the mutex before its tray window exists.
+    for (int attempt = 0; attempt < 20; ++attempt) {
+        if (HWND existing = FindWindowW(TrayClass, nullptr)) {
+            DWORD pid = 0;
+            GetWindowThreadProcessId(existing, &pid);
+            AllowSetForegroundWindow(pid);
+            PostMessageW(existing, ShowPanel, 0, 0);
+            return;
+        }
+        Sleep(50);
+    }
+}
+
 void openPanel(int selection = 0) {
     pending = selection;
     if (panelRunning()) {
@@ -63,14 +78,13 @@ void openPanel(int selection = 0) {
         return;
     }
 
-    wchar_t path[MAX_PATH];
-    const DWORD length = GetModuleFileNameW(nullptr, path, MAX_PATH);
+    const auto path = executablePath();
     STARTUPINFOW start{};
     start.cb = sizeof(start);
     PROCESS_INFORMATION process{};
     wchar_t command[] = L"ChargeLimit.exe --panel";
-    if (!length || length >= MAX_PATH ||
-        !CreateProcessW(path, command, nullptr, nullptr, FALSE, 0, nullptr, nullptr, &start, &process)) {
+    if (path.empty() ||
+        !CreateProcessW(path.c_str(), command, nullptr, nullptr, FALSE, 0, nullptr, nullptr, &start, &process)) {
         MessageBoxW(nullptr, L"无法打开充电设置面板", Title, MB_ICONERROR);
         return;
     }
@@ -194,9 +208,10 @@ LRESULT CALLBACK trayProc(HWND window, UINT message, WPARAM wparam, LPARAM lpara
 
 }  // namespace
 
-int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR args, int) {
-    HWND existing = FindWindowW(TrayClass, nullptr);
+int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int) {
+    const wchar_t* args = __argc == 2 ? __wargv[1] : L"";
     if (wcscmp(args, L"--panel") == 0) {
+        HWND existing = FindWindowW(TrayClass, nullptr);
         if (!existing) return 1;
         HANDLE lock = CreateMutexW(nullptr, FALSE, L"Local\\Mechrevo.ChargeLimit.Panel");
         if (!lock) return 1;
@@ -204,15 +219,12 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR args, int) {
         CloseHandle(lock);
         return result;
     }
+    const bool trayOnly = wcscmp(args, L"--tray") == 0;
     HANDLE lock = CreateMutexW(nullptr, FALSE, L"Local\\Mechrevo.ChargeLimit.Tray");
-    if (!lock || GetLastError() == ERROR_ALREADY_EXISTS) {
-        if (existing) {
-            DWORD pid = 0;
-            GetWindowThreadProcessId(existing, &pid);
-            AllowSetForegroundWindow(pid);
-            PostMessageW(existing, ShowPanel, 0, 0);
-        }
-        if (lock) CloseHandle(lock);
+    if (!lock) return 1;
+    if (GetLastError() == ERROR_ALREADY_EXISTS) {
+        CloseHandle(lock);
+        if (!trayOnly) requestPanel();
         return 0;
     }
     WNDCLASSW cls{};
@@ -223,7 +235,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR args, int) {
     HWND window = CreateWindowExW(WS_EX_TOOLWINDOW, TrayClass, Title, WS_POPUP,
         0, 0, 0, 0, nullptr, nullptr, instance, nullptr);
     if (!window) return 1;
-    if (wcscmp(args, L"--tray") != 0) openPanel();
+    if (!trayOnly) openPanel();
     MSG message;
     while (GetMessageW(&message, nullptr, 0, 0) > 0) {
         TranslateMessage(&message);
