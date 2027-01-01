@@ -1,5 +1,7 @@
 # 机械革命 / 同方笔记本 电池充电上限（Windows）
 
+本项目 fork 自 [Leo-stro/mechrevo-charge-limit](https://github.com/Leo-stro/mechrevo-charge-limit)。本版本在原项目的 EC 限充方案和 Python 工具基础上，新增了 [Win32 系统托盘程序和 WinUI 3 设置面板](native/)。
+
 > 机械革命控制台里的「电池保护模式」设了不生效？想在 Windows 上让电池**插电只充到 50%/60%**？
 > 这个项目用**纯软件**做到，且**写入后重启、关机、拔电源都不丢**——不需要开机自启、不需要常驻进程、不需要管理员权限。
 
@@ -68,13 +70,13 @@ store_limit();      // 实时上限 → 存储区
 
 ### Windows 托盘测试版（x64）
 
+从源码构建时，在配有 Windows 11 SDK 的 Visual Studio 2022 x64 开发者 PowerShell 中运行 `.\native\build.ps1`。脚本从 NuGet 获取构建依赖，输出到 `dist`。
+
 双击 `dist\ChargeLimit.exe`，保留同目录的 `Microsoft.WindowsAppRuntime.Bootstrap.dll`。运行需要 Windows App Runtime 1.8（x64）和下文的 Uniwill 驱动通道。
 
 - 悬停在蓝色电池图标上查看电量、上限和充电状态。图标也可能收在任务栏右侧的「显示隐藏的图标」里。
 - 左键打开设置面板，右键可预选档位。点击「应用」才会写入，选择 100% 并应用可取消限充。
 - 关闭面板会释放 WinUI 3 进程。右键图标选择「退出」可结束托盘程序。已生效的上限由 EC 固件执行。
-
-从源码构建时，在配有 Windows 11 SDK 的 Visual Studio 2022 x64 开发者 PowerShell 中运行 `.\native\build.ps1`。脚本从 NuGet 获取构建依赖，输出到 `dist`。
 
 ### Python 版
 
@@ -171,6 +173,8 @@ powershell -NoProfile -ExecutionPolicy Bypass -File tools/probe_charge_channels.
 完整寄存器语义、门控伪代码、踩坑清单见 [`docs/FINDINGS.md`](docs/FINDINGS.md)。
 
 ### 2. 文件直链（中文文件名必须 URL 编码）
+
+如需 Windows 托盘版源码，请下载[本仓库 ZIP](https://github.com/colinzhaoxp/mechrevo-charge-limit/archive/refs/heads/main.zip)。以下链接指向 Leo-stro 的上游项目。
 
 ```
 README.md     https://raw.githubusercontent.com/Leo-stro/mechrevo-charge-limit/main/README.md

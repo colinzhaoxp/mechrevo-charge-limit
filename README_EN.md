@@ -1,5 +1,9 @@
 # Battery Charge Limit for Mechrevo / TongFang (Uniwill) laptops on Windows
 
+This project is a fork of [Leo-stro/mechrevo-charge-limit](https://github.com/Leo-stro/mechrevo-charge-limit).
+It builds on the original EC charge-limit implementation and Python utility by adding a
+[Win32 system tray app and a WinUI 3 settings panel](native/).
+
 > The OEM "battery protection mode" in Mechrevo Control Console often does nothing — the battery keeps
 > charging to 100%. This project sets a real charge limit (e.g. 50%) on Windows, and the setting
 > **survives reboot, shutdown and unplugging the adapter** — no background service, no startup task,
