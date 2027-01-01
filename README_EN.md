@@ -64,7 +64,9 @@ stored-limit area. Afterwards the gate stays open on its own:
 
 ### Windows tray app (x64)
 
-Run `dist\ChargeLimit.exe` with `Microsoft.WindowsAppRuntime.Bootstrap.dll` in the same folder. The panel requires Windows App Runtime 1.8 (x64).
+Download **`ChargeLimit-windows-x64.zip`** from [Releases](https://github.com/colinzhaoxp/mechrevo-charge-limit/releases), extract the entire archive and run `ChargeLimit.exe`. Keep `Microsoft.WindowsAppRuntime.Bootstrap.dll` in the same folder. The app requires [Windows App Runtime 1.8 (x64)](https://aka.ms/windowsappsdk/1.8/latest/windowsappruntimeinstall-x64.exe) and a compatible Uniwill driver.
+
+When a push to `main` changes the tray app, its icon, the license or the release workflow, [GitHub Actions](https://github.com/colinzhaoxp/mechrevo-charge-limit/actions/workflows/windows-release.yml) builds a `build-` prerelease. Publishing a GitHub Release also builds the app from the tagged commit and attaches the ZIP to that release.
 
 Check **开机自启动** and click **完成** (Done) to save and close the panel. The app will start in the system tray whenever you sign in to Windows. To turn this off, clear the checkbox and click **完成** again. If you move the app, repeat these steps from the new location to update the startup path.
 

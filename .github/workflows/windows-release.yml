@@ -1,0 +1,63 @@
+name: Build and release Windows x64
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - native/**
+      - assets/battery_limit.ico
+      - LICENSE
+      - .github/workflows/windows-release.yml
+  release:
+    types: [published]
+
+permissions:
+  contents: write
+
+concurrency: windows-release-${{ github.event.release.tag_name || github.sha }}
+
+jobs:
+  release:
+    runs-on: windows-2022
+    timeout-minutes: 20
+    env:
+      PACKAGE: ChargeLimit-windows-x64.zip
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Build the tray app with Visual Studio 2022
+        shell: cmd
+        run: |
+          call "%ProgramFiles%\Microsoft Visual Studio\2022\Enterprise\Common7\Tools\VsDevCmd.bat" -arch=x64 -host_arch=x64 || exit /b 1
+          pwsh -NoProfile -File .\native\build.ps1
+
+      - name: Package the app and bootstrap DLL
+        run: |
+          $files = 'dist/ChargeLimit.exe', 'dist/Microsoft.WindowsAppRuntime.Bootstrap.dll', 'LICENSE'
+          Compress-Archive -LiteralPath $files -DestinationPath $env:PACKAGE
+
+      - name: Publish the Windows package
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $tag = $env:GITHUB_REF_NAME
+          if ($env:GITHUB_EVENT_NAME -eq 'push') {
+            $tag = 'build-' + $env:GITHUB_SHA.Substring(0, 12)
+          }
+
+          $assets = gh release view $tag --json assets --jq '.assets[].name' 2>$null
+          if ($LASTEXITCODE -ne 0 -and $env:GITHUB_EVENT_NAME -eq 'push') {
+            $notes = @'
+          下载 `ChargeLimit-windows-x64.zip` 并完整解压，双击 `ChargeLimit.exe`。请将 DLL 保留在同一目录。
+
+          需要 [Windows App Runtime 1.8 (x64)](https://aka.ms/windowsappsdk/1.8/latest/windowsappruntimeinstall-x64.exe) 和兼容的 Uniwill 驱动。
+          '@
+            gh release create $tag $env:PACKAGE --target $env:GITHUB_SHA --prerelease --latest=false `
+              --title "Windows x64 测试版 · $tag" --notes $notes
+          } elseif ($assets -contains $env:PACKAGE) {
+            Write-Host "$env:PACKAGE already exists on $tag."
+          } else {
+            gh release upload $tag $env:PACKAGE
+          }

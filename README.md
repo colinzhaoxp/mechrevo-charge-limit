@@ -70,9 +70,11 @@ store_limit();      // 实时上限 → 存储区
 
 ### Windows 托盘测试版（x64）
 
-从源码构建时，在配有 Windows 11 SDK 的 Visual Studio 2022 x64 开发者 PowerShell 中运行 `.\native\build.ps1`。脚本从 NuGet 获取构建依赖，输出到 `dist`。
+从 [Releases](https://github.com/colinzhaoxp/mechrevo-charge-limit/releases) 下载 **`ChargeLimit-windows-x64.zip`**，完整解压后双击 `ChargeLimit.exe`。请将 `Microsoft.WindowsAppRuntime.Bootstrap.dll` 保留在同一目录。运行需要 [Windows App Runtime 1.8（x64）](https://aka.ms/windowsappsdk/1.8/latest/windowsappruntimeinstall-x64.exe) 和下文的 Uniwill 驱动通道。
 
-双击 `dist\ChargeLimit.exe`，保留同目录的 `Microsoft.WindowsAppRuntime.Bootstrap.dll`。运行需要 Windows App Runtime 1.8（x64）和下文的 Uniwill 驱动通道。
+向 `main` 推送托盘版源码、图标、许可证或发布工作流的改动后，[GitHub Actions](https://github.com/colinzhaoxp/mechrevo-charge-limit/actions/workflows/windows-release.yml) 会自动编译并发布以 `build-` 开头的预发布版。在 GitHub 上发布 Release 时，工作流会按该标签对应的源码编译，并将 ZIP 附到该版本。
+
+从源码构建时，在配有 Windows 11 SDK 的 Visual Studio 2022 x64 开发者 PowerShell 中运行 `.\native\build.ps1`。脚本从 NuGet 获取构建依赖，输出到 `dist`。
 
 - 悬停在蓝色电池图标上查看电量、上限和充电状态。图标也可能收在任务栏右侧的「显示隐藏的图标」里。
 - 左键打开设置面板，右键可预选档位。点击「应用上限」才会写入固件，选择 100% 并应用可取消限充。
