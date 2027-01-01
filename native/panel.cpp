@@ -1,0 +1,217 @@
+#include "app.h"
+#include <commctrl.h>
+#include <MddBootstrap.h>
+#include <microsoft.ui.xaml.window.h>
+#undef GetCurrentTime
+#include <winrt/Windows.Foundation.Collections.h>
+#include <winrt/Windows.Graphics.h>
+#include <winrt/Windows.System.h>
+#include <winrt/Windows.UI.Xaml.Interop.h>
+#include <winrt/Microsoft.UI.Dispatching.h>
+#include <winrt/Microsoft.UI.Windowing.h>
+#include <winrt/Microsoft.UI.Xaml.h>
+#include <winrt/Microsoft.UI.Xaml.Controls.h>
+#include <winrt/Microsoft.UI.Xaml.Controls.Primitives.h>
+#include <winrt/Microsoft.UI.Xaml.Input.h>
+#include <winrt/Microsoft.UI.Xaml.Markup.h>
+#include <winrt/Microsoft.UI.Xaml.XamlTypeInfo.h>
+#include <algorithm>
+#include <vector>
+
+namespace {
+
+using namespace winrt;
+using namespace Microsoft::UI;
+using namespace Xaml;
+using namespace Xaml::Controls;
+using namespace Xaml::Controls::Primitives;
+
+hstring panelMarkup() {
+    auto resource = FindResourceW(nullptr, MAKEINTRESOURCEW(2), RT_RCDATA);
+    auto data = LoadResource(nullptr, resource);
+    auto bytes = static_cast<const char*>(LockResource(data));
+    if (!bytes) throw_last_error();
+    return to_hstring(std::string_view(bytes, SizeofResource(nullptr, resource)));
+}
+
+struct ChargePanel : ApplicationT<ChargePanel, Markup::IXamlMetadataProvider> {
+    HWND tray;
+    HWND hwnd = nullptr;
+    XamlTypeInfo::XamlControlsXamlMetaDataProvider metadata;
+    Window window{nullptr};
+    Grid root{nullptr};
+    std::vector<ToggleButton> buttons;
+    charge::State current;
+    int selection = -1;
+    bool writing = false;
+
+    explicit ChargePanel(HWND owner) : tray(owner) {}
+
+    auto GetXamlType(const Windows::UI::Xaml::Interop::TypeName& type) {
+        return metadata.GetXamlType(type);
+    }
+
+    auto GetXamlType(const hstring& name) { return metadata.GetXamlType(name); }
+    auto GetXmlnsDefinitions() { return metadata.GetXmlnsDefinitions(); }
+
+    template<typename T>
+    T control(const wchar_t* name) const {
+        return root.FindName(name).as<T>();
+    }
+
+    void updatePower() {
+        const Battery battery(current);
+        control<TextBlock>(L"Level").Text(battery.percent);
+        control<TextBlock>(L"Power").Text(battery.status);
+        control<TextBlock>(L"CurrentLimit").Text(limitText(current));
+        const int level = std::max(0, battery.level);
+        control<ProgressBar>(L"Meter").Value(level);
+        const auto glyph = static_cast<wchar_t>(level == 100 ? 0xE83F : 0xE850 + level / 10);
+        control<FontIcon>(L"BatteryIcon").Glyph(std::wstring(1, glyph));
+    }
+
+    void select(int percent) {
+        selection = percent;
+        const bool available = current.limit >= 0 && !writing;
+        for (size_t i = 0; i < buttons.size(); ++i) {
+            buttons[i].IsEnabled(available);
+            buttons[i].IsChecked(charge::choices[i] == selection);
+        }
+        const bool changed = selection > 0 && selection != current.selected();
+        control<Button>(L"Apply").IsEnabled(available && changed);
+        control<Button>(L"Refresh").IsEnabled(!writing);
+        control<Button>(L"ClosePanel").IsEnabled(!writing);
+
+        auto message = control<TextBlock>(L"Message");
+        if (writing) message.Text(L"正在设置，约需 10 秒…");
+        else if (!available) message.Text(L"无法读取 EC，请检查驱动后刷新");
+        else if (!changed) message.Text(L"选择 100% 可取消限充");
+        else if (selection == 100) message.Text(L"将取消限充，恢复充满");
+        else message.Text(L"将充电上限设为 " + std::to_wstring(selection) + L"%");
+    }
+
+    void refresh(int requested = 0) {
+        if (writing) return;
+        current = charge::readState();
+        updatePower();
+        select(requested > 0 ? requested : current.selected());
+        PostMessageW(tray, RefreshTray, 0, 0);
+    }
+
+    fire_and_forget apply() {
+        if (writing || current.limit < 0 || selection == current.selected()) co_return;
+        auto lifetime = get_strong();
+        auto queue = window.DispatcherQueue();
+        const auto before = current;
+        const int target = selection;
+        writing = true;
+        select(target);
+        co_await resume_background();
+        const auto error = charge::apply(target, before);
+        queue.TryEnqueue([this, lifetime, error, target] {
+            writing = false;
+            refresh();
+            auto message = control<TextBlock>(L"Message");
+            if (error) message.Text(error);
+            else if (current.selected() != target) message.Text(L"请刷新确认当前上限");
+            else message.Text(target == 100 ? L"已取消限充" : L"充电上限已生效");
+        });
+    }
+
+    static LRESULT CALLBACK messages(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp,
+                                     UINT_PTR, DWORD_PTR context) {
+        auto& self = *reinterpret_cast<ChargePanel*>(context);
+        switch (msg) {
+        case SelectLimit:
+            self.refresh(static_cast<int>(wp));
+            return 0;
+        case PowerChanged:
+            if (wp == PBT_APMRESUMEAUTOMATIC) self.refresh();
+            else self.updatePower();
+            return 0;
+        case WM_CLOSE:
+            if (self.writing) return 0;
+            break;
+        case WM_NCDESTROY:
+            RemoveWindowSubclass(hwnd, messages, 1);
+            break;
+        }
+        return DefSubclassProc(hwnd, msg, wp, lp);
+    }
+
+    void placeWindow() {
+        check_hresult(window.as<IWindowNative>()->get_WindowHandle(&hwnd));
+        auto appWindow = window.AppWindow();
+        appWindow.IsShownInSwitchers(false);
+        auto presenter = appWindow.Presenter().as<Windowing::OverlappedPresenter>();
+        presenter.IsResizable(false);
+        presenter.IsMaximizable(false);
+        presenter.IsMinimizable(false);
+        presenter.SetBorderAndTitleBar(true, false);
+
+        POINT cursor{};
+        GetCursorPos(&cursor);
+        MONITORINFO monitor{};
+        monitor.cbSize = sizeof(monitor);
+        GetMonitorInfoW(MonitorFromPoint(cursor, MONITOR_DEFAULTTONEAREST), &monitor);
+        const RECT work = monitor.rcWork;
+        appWindow.Move({work.left, work.top});
+        const auto dpi = GetDpiForWindow(hwnd);
+        appWindow.Resize({MulDiv(402, dpi, 96), MulDiv(298, dpi, 96)});
+        const auto size = appWindow.Size();
+        const int gap = MulDiv(12, dpi, 96);
+        appWindow.Move({work.right - size.Width - gap, work.bottom - size.Height - gap});
+        check_bool(SetWindowSubclass(hwnd, messages, 1, reinterpret_cast<DWORD_PTR>(this)));
+    }
+
+    void OnLaunched(const LaunchActivatedEventArgs&) {
+        window = Window();
+        window.Title(Title);
+        Application::Current().Resources(XamlControlsResources());
+        root = Markup::XamlReader::Load(panelMarkup()).as<Grid>();
+        auto choices = control<Grid>(L"Choices");
+        for (size_t i = 0; i < std::size(charge::choices); ++i) {
+            choices.ColumnDefinitions().Append(ColumnDefinition());
+            const int percent = charge::choices[i];
+            auto& button = buttons.emplace_back();
+            button.Content(box_value(to_hstring(percent) + L"%"));
+            button.Padding({0, 6, 0, 6});
+            button.HorizontalAlignment(HorizontalAlignment::Stretch);
+            button.Click([this, percent](auto&&, auto&&) { select(percent); });
+            Grid::SetColumn(button, static_cast<int>(i));
+            choices.Children().Append(button);
+        }
+        control<Button>(L"Refresh").Click([this](auto&&, auto&&) { refresh(); });
+        control<Button>(L"Apply").Click([this](auto&&, auto&&) { apply(); });
+        control<Button>(L"ClosePanel").Click([this](auto&&, auto&&) { window.Close(); });
+        root.KeyDown([this](auto&&, const Xaml::Input::KeyRoutedEventArgs& args) {
+            if (!writing && args.Key() == Windows::System::VirtualKey::Escape) window.Close();
+        });
+        window.Content(root);
+        placeWindow();
+        refresh();
+        window.Activate();
+        PostMessageW(tray, PanelReady, reinterpret_cast<WPARAM>(hwnd), 0);
+    }
+};
+
+}  // namespace
+
+int runPanel(HWND tray) {
+    if (FAILED(MddBootstrapInitialize(0x00010008, nullptr, {}))) {
+        MessageBoxW(nullptr, L"请安装 Microsoft Windows App Runtime 1.8 (x64) 后重试。", Title, MB_ICONERROR);
+        return 1;
+    }
+    int result = 0;
+    try {
+        winrt::init_apartment(winrt::apartment_type::single_threaded);
+        winrt::Microsoft::UI::Xaml::Application::Start([tray](auto&&) {
+            winrt::make<ChargePanel>(tray);
+        });
+    } catch (const winrt::hresult_error& error) {
+        MessageBoxW(nullptr, error.message().c_str(), Title, MB_ICONERROR);
+        result = 1;
+    }
+    MddBootstrapShutdown();
+    return result;
+}

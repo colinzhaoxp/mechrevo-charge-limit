@@ -66,6 +66,18 @@ store_limit();      // 实时上限 → 存储区
 
 ## 使用
 
+### Windows 托盘测试版（x64）
+
+双击 `dist\ChargeLimit.exe`，保留同目录的 `Microsoft.WindowsAppRuntime.Bootstrap.dll`。运行需要 Windows App Runtime 1.8（x64）和下文的 Uniwill 驱动通道。
+
+- 悬停在蓝色电池图标上查看电量、上限和充电状态。图标也可能收在任务栏右侧的「显示隐藏的图标」里。
+- 左键打开设置面板，右键可预选档位。点击「应用」才会写入，选择 100% 并应用可取消限充。
+- 关闭面板会释放 WinUI 3 进程。右键图标选择「退出」可结束托盘程序。已生效的上限由 EC 固件执行。
+
+从源码构建时，在配有 Windows 11 SDK 的 Visual Studio 2022 x64 开发者 PowerShell 中运行 `.\native\build.ps1`。脚本从 NuGet 获取构建依赖，输出到 `dist`。
+
+### Python 版
+
 ```powershell
 pythonw 电池充电上限.pyw
 ```
